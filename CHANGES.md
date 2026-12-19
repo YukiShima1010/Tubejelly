@@ -1,5 +1,20 @@
 # Changelog
 
+## [3.1.2] - 2026-12-19
+
+### Changed
+
+- 依存パッケージを更新（`music-metadata` `13.6.1`、`@types/node` `26.6.12`、`tsx` `4.23.16`、`eslint` `10.17.0`、`@typescript-eslint/*` `8.76.0`、`@typescript/native` `7.1.2`）
+- `@typescript/native` の `7.1.2` 更新に伴い peer dependency 警告を解消（`typescript-eslint` 向けの `@typescript/typescript6@6.0.2` デュアルコンパイラ構成は継続）
+- `doc/update/20261219_dependency_update_plan.md` にアップデート計画と検証結果を追加
+- `SECURITY.md` の対応バージョン表を現行の `3.1.x` に合わせて更新
+- `package.json` のバージョンを `3.1.2` に更新
+
+### Security
+
+- `pnpm-workspace.yaml` に `overrides` を追加し、`eslint` 経由の間接依存（devDependencies）の脆弱性 4 件を解消（`cross-spawn >= 7.1.1`、`minimatch >= 11.0.10`）
+- `pnpm audit` / `pnpm audit --prod` ともに既知の脆弱性 0 件を確認
+
 ## [3.1.1] - 2026-11-24
 
 ### Changed

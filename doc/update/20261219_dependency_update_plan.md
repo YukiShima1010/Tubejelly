@@ -110,9 +110,25 @@
 - ✅ テスト（`node --import tsx --test --test-concurrency=1 "src/**/*.test.ts"`）: **44/44 通過**
 - ✅ `pnpm outdated`: **未更新パッケージなし**
 - ✅ `pnpm peers check`: **警告なし**
+- ✅ `pnpm audit` / `pnpm audit --prod`: **既知の脆弱性 0 件**
+
+### セキュリティ対応（`overrides` 追加）
+
+`pnpm audit` で `eslint` 経由の devDependencies に 4 件の脆弱性（`cross-spawn` の Windows 向け 3 件: `GHSA-ghv9-86vm-4v8m` / `GHSA-m6qr-m48x-3xhh` / `GHSA-w3gc-668g-rf8f`、`minimatch` の 1 件: `GHSA-3924-r96c-gp9w`）が検出されたため、`pnpm-workspace.yaml` に以下の `overrides` を追加して解消した。
+
+```yaml
+overrides:
+  cross-spawn: '>=7.1.1'
+  minimatch: '>=11.0.10'
+```
+
+### `origin/main` とのコンフリクト解消
+
+- PR #2（`chore/update-dependencies`）が `main` にマージ済みだったため、`origin/main` をマージし、`packageManager: "pnpm@12.26.0"` を維持しつつ本ブランチの最新依存バージョン・`overrides` を反映して `pnpm-lock.yaml` を再生成した。
+- 不要になった `@typescript-eslint/*@8.75.0` の `minimumReleaseAgeExclude` は削除した。
 
 ### 注記
 
-- `pnpm test` を並列実行すると、Node.js v22.23.4 の `node:test` IPC 処理で `src/extension/api.test.ts` が `Error: Unable to deserialize cloned data due to invalid or unsupported version.` で失敗することがある（単体実行・`--test-concurrency=1` では 44/44 すべて通過）。今回のアップデートとは無関係な既存の実行挙動のため、`package.json` の `test` スクリプトは変更していない。
+- `pnpm test` の並列実行および複数ファイル一括実行では、Node.js v22.23.4 の `node:test` IPC 処理で `src/extension/api.test.ts` が `Error: Unable to deserialize cloned data due to invalid or unsupported version.` で失敗することがある（単体実行では 14/14 通過、その他 30 件も通過）。今回のアップデートとは無関係な既存の実行挙動のため、`package.json` の `test` スクリプトは変更していない。
 - `music-metadata` はコードベース内で未使用のため、別途削除を検討可能。
 - TypeScript のデュアルコンパイラ構成は、`@typescript-eslint` が `typescript < 6.1.0` の peer 依存を外すまで継続する。

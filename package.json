@@ -1,6 +1,6 @@
 {
   "name": "tubejelly",
-  "version": "3.1.1",
+  "version": "3.1.2",
   "description": "YouTubeの音楽をJellyfinに自動で追加するDiscordBot/LINE公式アカウント",
   "main": "dist/index.js",
   "type": "module",
@@ -37,7 +37,7 @@
     "url": "https://github.com/YukiShima1010/tubejelly/tubejelly.git"
   },
   "license": "MIT",
-  "packageManager": "pnpm@12.16.1",
+  "packageManager": "pnpm@12.26.0",
   "dependencies": {
     "chalk": "^6.0.1",
     "discord.js": "^14.28.1",
