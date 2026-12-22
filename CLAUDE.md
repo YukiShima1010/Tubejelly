@@ -24,6 +24,7 @@ pnpm package:extension # 拡張機能を release/tubejelly-extension-<version>.z
 - `src/line/webhook.ts` — LINE Webhookのルートハンドラー
 - `src/http/server.ts` — LINEと拡張機能APIが共用するHTTPサーバー（ポートは `LINE_WEBHOOK_PORT`）
 - `src/extension/` — Chrome拡張機能用API（連携コード・トークン・ジョブキュー）
+- `src/music/` — VC音楽再生（キュー・キャッシュ・yt-dlp/ffmpeg・再生エンジン・セッション）。設計書は `doc/agent/vc_music_design.md`。コマンドは `src/commands/` の play / skip など
 - `src/utils/download.ts` — yt-dlpによるダウンロード。進捗はDiscordの `Message` 互換アダプターへ送られる
 - `src/utils/userConfig.ts` — `src/config/users.json`（Git管理外）からユーザーと保存先を引く
 - `extension/` — Chrome拡張機能（Manifest V3、ビルド不要の素のJS）
@@ -33,6 +34,7 @@ pnpm package:extension # 拡張機能を release/tubejelly-extension-<version>.z
 
 - コメント・ログ・ユーザー向けメッセージは日本語。
 - ESM（`"type": "module"`）。相対importは `.js` 拡張子付きで書く。
+- VC再生のキャッシュは名前付きボリューム `tubejelly-cache`（`/app/cache`）。Discordの `GuildVoiceStates` インテントが必要。
 - ユーザーごとの保存先は必ず `users.json` から解決し、未登録ユーザーは処理しない。
 - 秘密情報（`.env`、`users.json`、`data/extension-tokens.json`）はコミットしない。トークンはハッシュで保存し、ログに出さない。
 - 拡張機能のAPIを変更したら `doc/agent/chrome_extension_design.md` も更新する。

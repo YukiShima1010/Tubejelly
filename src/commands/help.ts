@@ -6,6 +6,24 @@ export const data = {
   dm_permission: true,
 };
 
+const vcHelpMessage = `
+**🔊 VC再生コマンド**（VCに参加して使用）
+
+\`/play\` - 曲・プレイリスト・検索語をVCで再生
+  • \`query\`: YouTubeのURL、プレイリストのURL、または曲名（必須）
+  • \`shuffle\`: プレイリストをシャッフルして追加（省略可）
+\`/playnext\` - 再生中の曲の次に追加
+\`/skip\` \`/pause\` \`/resume\` \`/stop\` \`/leave\` - 再生の操作
+\`/loop\` - ループ（なし／キュー全体／1曲）
+\`/shuffle\` - 未再生分をシャッフル
+\`/queue\` \`/nowplaying\` - キューと再生中の曲を表示
+\`/remove\` \`/jump\` - 番号でキューの曲を削除・移動
+\`/clear\` - 再生中の曲以外をキューから削除
+\`/save\` - 再生中の曲をJellyfinにMP3で保存
+
+💡 Botと同じVCに参加している登録済みユーザーだけが操作できます。再生した曲は7日間キャッシュされます。
+`;
+
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
   const helpMessage = `
 🎵 **TubeJelly Bot - ヘルプ**
@@ -96,4 +114,6 @@ Jellyfin Web UI: http://localhost:8096
 `;
 
   await interaction.reply(helpMessage);
+  // Discordの1メッセージは2000文字までのため、VC再生の説明は別メッセージにする
+  await interaction.followUp(vcHelpMessage);
 }

@@ -1,0 +1,218 @@
+import type {
+  ButtonInteraction,
+  SendableChannels,
+  VoiceBasedChannel,
+  VoiceState,
+} from 'discord.js';
+import chalk from 'chalk';
+import { isRegisteredUser } from '../utils/userConfig.js';
+import { countHumans, decideEmptyLeave } from './autoLeave.js';
+import { MusicCache } from './cache.js';
+import { getMusicConfig } from './config.js';
+import { abortActiveDownloads } from './fetcher.js';
+import { nextLoopMode, parseCustomId } from './nowPlaying.js';
+import { saveTrack } from './save.js';
+import { VoiceSession } from './session.js';
+import { SourceOpener } from './source.js';
+
+/**
+ * VC音楽再生の全体管理（セッションは1つだけ。設計書 5章）
+ */
+
+export class MusicManager {
+  readonly config = getMusicConfig();
+  readonly cache = new MusicCache(this.config.cacheDir, {
+    ttlMs: this.config.cacheTtlMs,
+    maxBytes: this.config.cacheMaxBytes,
+  });
+  readonly opener = new SourceOpener(this.cache, this.config);
+
+  private session: VoiceSession | undefined;
+  private creating: Promise<VoiceSession> | undefined;
+  private heavy: Promise<unknown> = Promise.resolve();
+  private cleanupTimer: NodeJS.Timeout | undefined;
+
+  constructor() {
+    this.cache.setProtectedProvider(() => this.session?.protectedIds() ?? []);
+  }
+
+  getSession(): VoiceSession | undefined {
+    return this.session && !this.session.isDestroyed ? this.session : undefined;
+  }
+
+  /**
+   * キャッシュを準備し、起動時の清掃と定期清掃を始める
+   */
+  async start(): Promise<void> {
+    await this.cache.ensureDir();
+    await this.runCleanup('起動時');
+    this.cleanupTimer = setInterval(() => void this.runCleanup('定期'), this.config.cleanupIntervalMs);
+    this.cleanupTimer.unref();
+  }
+
+  private async runCleanup(label: string): Promise<void> {
+    try {
+      const result = await this.cache.cleanup();
+      if (result.deletedFiles > 0) {
+        console.log(
+          chalk.gray(
+            `🧹 キャッシュ清掃（${label}）: ${result.deletedFiles}件 / ${(result.deletedBytes / 1024 / 1024).toFixed(1)} MB を削除`
+          )
+        );
+      }
+      if (result.overLimit) {
+        console.warn(chalk.yellow('⚠️ 再生中の曲だけでキャッシュの容量上限を超えています'));
+      }
+    } catch (error) {
+      console.warn(chalk.yellow(`⚠️ キャッシュ清掃に失敗（${label}）:`), error);
+    }
+  }
+
+  /**
+   * 重い処理（先読み・/save）を1つずつ実行する
+   */
+  runHeavy<T>(task: () => Promise<T>): Promise<T> {
+    const next = this.heavy.then(task, task);
+    this.heavy = next.catch(() => undefined);
+    return next;
+  }
+
+  /**
+   * VCに接続したセッションを返す。すでに別のVCで使用中ならエラー
+   */
+  async getOrCreate(channel: VoiceBasedChannel, textChannel: SendableChannels): Promise<VoiceSession> {
+    if (this.creating) {
+      const pending = await this.creating;
+      return this.checkChannel(pending, channel);
+    }
+
+    const existing = this.getSession();
+    if (existing) {
+      existing.setTextChannel(textChannel);
+      return this.checkChannel(existing, channel);
+    }
+
+    const session = new VoiceSession(channel, textChannel, {
+      config: this.config,
+      opener: this.opener,
+      runHeavy: (task) => this.runHeavy(task),
+      onDestroyed: (destroyed) => {
+        if (this.session === destroyed) this.session = undefined;
+      },
+    });
+    this.creating = session.connect().then(() => session);
+    try {
+      await this.creating;
+    } finally {
+      this.creating = undefined;
+    }
+    this.session = session;
+    return session;
+  }
+
+  private checkChannel(session: VoiceSession, channel: VoiceBasedChannel): VoiceSession {
+    if (session.channel.id !== channel.id) {
+      throw new Error(`Botはすでに別のVC（${session.channel.name}）で再生中です`);
+    }
+    return session;
+  }
+
+  /**
+   * VCの人数が変わったときの自動退出（設計書 6.9）
+   */
+  handleVoiceStateUpdate(oldState: VoiceState, newState: VoiceState): void {
+    const session = this.getSession();
+    if (!session) return;
+    const channelId = session.channel.id;
+    if (oldState.channelId !== channelId && newState.channelId !== channelId) return;
+
+    const channel = newState.guild.channels.cache.get(channelId) as VoiceBasedChannel | undefined;
+    if (!channel) return;
+
+    const decision = decideEmptyLeave(countHumans(channel.members.values()), this.config.emptyLeaveGraceMs);
+    if (decision === 'stay') {
+      session.cancelEmptyTimer();
+    } else if (decision === 'leave-now') {
+      void session.destroy('全員がVCから退出したため、終了しました');
+    } else {
+      session.startEmptyTimer(this.config.emptyLeaveGraceMs);
+    }
+  }
+
+  /**
+   * Now Playing のボタン
+   */
+  async handleButton(interaction: ButtonInteraction): Promise<void> {
+    const parsed = parseCustomId(interaction.customId);
+    if (!parsed) return;
+
+    const deny = (content: string) => interaction.reply({ content, ephemeral: true });
+    const session = this.getSession();
+    if (!session || session.id !== parsed.sessionId) {
+      await deny('❌ このボタンは古いため使えません。');
+      return;
+    }
+    if (!(await isRegisteredUser(interaction.user.id))) {
+      await deny('❌ このBotを使用する権限がありません。');
+      return;
+    }
+    const member = interaction.guild?.members.cache.get(interaction.user.id);
+    if (member?.voice.channelId !== session.channel.id) {
+      await deny('❌ Botと同じVCに参加している必要があります。');
+      return;
+    }
+
+    switch (parsed.action) {
+      case 'toggle':
+        if (session.isPaused) session.resume();
+        else session.pause();
+        await interaction.deferUpdate();
+        return;
+      case 'skip':
+        await interaction.deferUpdate();
+        await session.engine.skip();
+        return;
+      case 'stop':
+        await interaction.deferUpdate();
+        await session.stop();
+        return;
+      case 'loop':
+        await session.setLoop(nextLoopMode(session.queue.loop));
+        await interaction.deferUpdate();
+        return;
+      case 'shuffle':
+        await session.engine.shuffle();
+        await interaction.deferUpdate();
+        return;
+      case 'save': {
+        const track = session.queue.current;
+        if (!track) {
+          await deny('❌ 再生中の曲がありません。');
+          return;
+        }
+        await interaction.deferReply({ ephemeral: true });
+        await this.runHeavy(() =>
+          saveTrack(track, interaction.user.id, (content) => interaction.editReply({ content }))
+        );
+        return;
+      }
+    }
+  }
+
+  /**
+   * Bot終了時の後始末（再生・ダウンロードを止めてVCから出る）
+   */
+  async shutdown(): Promise<void> {
+    clearInterval(this.cleanupTimer);
+    abortActiveDownloads();
+    const session = this.getSession();
+    if (session) await session.destroy('Botを停止します', { silent: false }).catch(() => {});
+  }
+}
+
+let manager: MusicManager | undefined;
+
+export function getMusicManager(): MusicManager {
+  manager ??= new MusicManager();
+  return manager;
+}

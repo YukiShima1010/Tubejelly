@@ -59,6 +59,7 @@ cd tubejelly
 3. 左メニュー「OAuth2」→「URL Generator」で招待URLを作成
    - SCOPES: `bot`、`applications.commands`
    - BOT PERMISSIONS: `View Channels`、`Send Messages`、`Read Message History`
+   - VCで音楽を再生する場合は、さらに `Embed Links`、`Connect`、`Speak` も付けてください（付け忘れた場合は、サーバー側でBotのロールに権限を足せば反映されます）
 4. 生成されたURLを開き、自分のサーバーにBotを招待
 
 BotとDMするには、Botと同じサーバーに参加している必要があります。

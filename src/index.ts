@@ -31,6 +31,7 @@ import {
 } from './utils/download.js';
 import { getUserMusicPath, getUserVideoPath } from './utils/userConfig.js';
 import { getAllMusicFiles } from './utils/fileManager.js';
+import { getMusicManager } from './music/manager.js';
 
 dotenv.config();
 
@@ -55,6 +56,7 @@ const client = new Client({
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.MessageContent,
     GatewayIntentBits.DirectMessages,
+    GatewayIntentBits.GuildVoiceStates, // VC内の人数の把握（全員退出で自動退出）
   ],
   partials: [Partials.Channel], // DMチャンネルのキャッシュを有効化
 });
@@ -159,6 +161,13 @@ client.once(Events.ClientReady, async (c) => {
   // スラッシュコマンドを登録
   await registerCommands();
 
+  // VC音楽再生のキャッシュ（起動時の清掃と定期清掃）
+  await getMusicManager()
+    .start()
+    .catch((error) => {
+      console.error(chalk.red('❌ 音楽キャッシュの準備に失敗:'), error);
+    });
+
   console.log(chalk.green.bold(`\n🚀 準備完了！コマンドを受け付けています。\n`));
 });
 
@@ -214,6 +223,14 @@ function startHttpServerIfNeeded(): void {
 // インタラクション（スラッシュコマンド）の処理
 client.on(Events.InteractionCreate, async (interaction) => {
   if (interaction.isButton()) {
+    if (interaction.customId.startsWith('vc:')) {
+      try {
+        await getMusicManager().handleButton(interaction);
+      } catch (error) {
+        console.error(chalk.red('❌ VCボタンの処理エラー:'), error);
+      }
+      return;
+    }
     if (!interaction.customId.startsWith('artists_all:')) return;
     await handleAllArtistsButton(interaction);
     return;
@@ -365,6 +382,15 @@ client.on(Events.MessageCreate, async (message) => {
   }
 });
 
+// VC内の人数が変わったときの自動退出
+client.on(Events.VoiceStateUpdate, (oldState, newState) => {
+  try {
+    getMusicManager().handleVoiceStateUpdate(oldState, newState);
+  } catch (error) {
+    console.error(chalk.red('❌ VC状態の処理エラー:'), error);
+  }
+});
+
 // エラーハンドリング
 client.on(Events.Error, (error) => {
   console.error(chalk.red('❌ Discordクライアントエラー:'), error);
@@ -373,6 +399,25 @@ client.on(Events.Error, (error) => {
 process.on('unhandledRejection', (error) => {
   console.error(chalk.red('❌ 未処理のPromise拒否:'), error);
 });
+
+// 停止シグナル（docker stop）で、再生とダウンロードを止めてVCから退出してから終了する
+let shuttingDown = false;
+for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+  process.on(signal, () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(chalk.yellow(`\n🛑 ${signal} を受信。終了します...`));
+    const timer = setTimeout(() => process.exit(0), 5000);
+    timer.unref();
+    getMusicManager()
+      .shutdown()
+      .catch(() => {})
+      .finally(() => {
+        void client.destroy();
+        process.exit(0);
+      });
+  });
+}
 
 // HTTPサーバー（LINE Webhook・Chrome拡張機能API）はDiscordの準備状態に関係なく起動する
 startHttpServerIfNeeded();

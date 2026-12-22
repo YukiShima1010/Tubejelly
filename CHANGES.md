@@ -1,5 +1,21 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- VC音楽再生。サーバーのボイスチャンネルで YouTube / YouTube Music の曲・プレイリスト・検索語を再生（`/play` `/playnext` `/skip` `/pause` `/resume` `/stop` `/leave` `/loop` `/shuffle` `/queue` `/nowplaying` `/remove` `/clear` `/jump` `/save`）
+- Now Playing の埋め込みとボタン操作（一時停止・スキップ・停止・ループ・シャッフル・保存）
+- 再生した曲のキャッシュ（専用ボリューム `tubejelly-cache`、7日間保持・容量上限つき、起動時と24時間ごとに清掃）
+- VCの全員退出・無操作での自動退出
+- 環境変数 `VC_CACHE_DIR` `VC_CACHE_MAX_GB` `VC_CACHE_TTL_DAYS` `VC_CLEANUP_INTERVAL_HOURS` `VC_MAX_DURATION_MIN` `VC_QUEUE_MAX` `VC_PLAYLIST_MAX` `VC_IDLE_LEAVE_SECONDS` `VC_EMPTY_LEAVE_GRACE_SECONDS`
+- `docker-compose.yml` に `init: true` を追加。停止シグナル（SIGTERM）で再生とダウンロードを止めてから終了
+
+### Changed
+
+- Discordのインテントに `GuildVoiceStates` を追加。Botの招待時は `Embed Links` `Connect` `Speak` の権限が必要
+- `/help` にVC再生のコマンドを追加
+
 ## [3.1.2] - 2026-12-19
 
 ### Changed

@@ -52,6 +52,7 @@ docker compose up -d
 | 環境変数・秘密情報 | `.env` | 権限を絞って保管 |
 | ユーザー設定 | `src/config/users.json` | Git管理外 |
 | 拡張機能の連携情報 | Dockerボリューム `tubejelly-data`（`/app/data/extension-tokens.json`） | 消えた場合は拡張機能から再連携すればよい |
+| VC再生のキャッシュ | Dockerボリューム `tubejelly-cache`（`/app/cache`） | 7日間保持して自動削除。消えても再生時に取得し直すだけ（バックアップ不要） |
 | 音楽・MusicVideo | docker-compose.yml の volumes のホスト側 | Jellyfinの運用方針に合わせてバックアップ |
 
 拡張機能の連携情報を確認・バックアップする例:
@@ -60,7 +61,7 @@ docker compose up -d
 docker compose exec tubejelly cat /app/data/extension-tokens.json
 ```
 
-`docker compose down -v` はボリュームも削除するため、拡張機能の連携がすべて解除されます。
+`docker compose down -v` はボリュームも削除するため、拡張機能の連携がすべて解除されます（VC再生のキャッシュも消えます）。
 
 ## ログとリソース
 
@@ -70,6 +71,14 @@ docker stats
 vcgencmd measure_temp      # Raspberry Pi のCPU温度
 df -h                      # 空き容量
 ```
+
+VC再生のキャッシュは、起動時と24時間ごとに自動で清掃されます（最後に再生してから7日、または容量上限の既定2GBを超えた分を古い順に削除）。設定は `.env` の `VC_*` で変更できます（`.env.example` 参照）。容量の確認:
+
+```bash
+docker compose exec tubejelly du -sh /app/cache
+```
+
+VC再生中はffmpegによるエンコードでCPUを使います（`nice` で優先度を下げています）。重いときは `docker stats` と `vcgencmd measure_temp` を確認してください。
 
 Chrome拡張機能からの追加は1件ずつ順番に処理されますが、Discord/LINEからの追加はそれと並行して動きます。大きなプレイリストを複数同時に追加すると、ffmpegの変換でCPU負荷と温度が上がります。
 

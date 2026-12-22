@@ -161,11 +161,11 @@ cat /sys/fs/cgroup/cpu.stat       # （コンテナ内）nr_throttled が増え�
 
 ### 6.1 共通の再生経路
 
-キャッシュ命中・キャッシュなしのどちらも、Nodeが音声を読み、ffmpegのstdinへ流す。経路は1本にする。
+キャッシュ命中・キャッシュなしのどちらも、音声をffmpegでOgg/Opusに変換して再生する。出力の経路は1本にする。入力の渡し方だけが2通りある。
 
 ```
-（キャッシュ命中）ファイルの ReadStream ─┐
-（キャッシュなし）tailリーダー（6.5） ───┴→ nice -n 10 ffmpeg -loglevel error -i pipe:0 -vn
+（完成したファイル）ファイルのパス ──────────┐  ffmpeg -i <path>（シークできる。m4aも可）
+（追いかけ再生）tailリーダー（6.5）→ stdin ──┴→ nice -n 10 ffmpeg -loglevel error -i <path|pipe:0> -vn
                                               -c:a libopus -b:a 128k -frame_duration 20 -f ogg pipe:1
                                           → createAudioResource(ffmpeg.stdout, { inputType: StreamType.OggOpus })
                                           → AudioPlayer → VoiceConnection（DAVE暗号化・送信）
@@ -173,15 +173,15 @@ cat /sys/fs/cgroup/cpu.stat       # （コンテナ内）nr_throttled が増え�
 
 - Opusのエンコードはffmpeg（`nice` の効く子プロセス）で行う。Nodeのメインスレッドでエンコードしない
 - ネイティブのOpusライブラリ（`@discordjs/opus`）は使わない（「12.1」）
-- 入力の形式（webm/opus、m4a、HLS由来のmp4など）に関係なく同じ経路になる
-- キャッシュ命中時にファイルのパスをffmpegへ渡さないのは、検索からffmpegの起動までの間に掃除で消されるのを避けるため。Nodeで開いた後なら、削除されても最後まで読める
+- 入力の形式（webm/opus、m4a、HLS由来のmp4など）に関係なく同じ出力になる
+- **実装での変更**: 完成したファイル（キャッシュ命中・完了待ち）は、Nodeで開かずに**パスをffmpegへ渡す**。パイプよりも安定し、m4aなどシークが必要な形式も扱える。再生中の曲と次の曲は掃除から保護される（7.4）ため、検索からffmpegの起動までの間に消される心配はない。stdinへのパイプは追いかけ再生（tail）のときだけ使う
 
 ### 6.2 キャッシュ命中
 
 ```
 videoId → cache.lookup() → ヒット
   → touch（音声とJSONのmtimeを更新）
-  → ファイルを開いて ReadStream を作る → 6.1の経路
+  → ファイルのパスをffmpegへ渡す → 6.1の経路
 ```
 
 メタ情報（タイトル・長さ・サムネイル）は `<videoId>.json` から読む。yt-dlpは起動しない。
@@ -194,8 +194,8 @@ videoId → cache.lookup() → ミス（実行中DLがあれば合流して待�
   ② yt-dlp を1回だけ起動。メタ情報のJSONを最初に受け取り、拒否条件を確認する
      （ライブ配信・公開前・長さ上限超過なら、プロセスを止めて .dl を削除し、スキップ）
   ③ 選ばれたフォーマットで再生方式を決める（6.4）
-     - tail再生: tailリーダーが <videoId>.dl を読み進めて6.1の経路へ
-     - 完了待ち: DL完了後にファイルを開いて6.1の経路へ
+     - tail再生: tailリーダーが <videoId>.dl を読み進め、ffmpegのstdinへ流す（6.1）
+     - 完了待ち: DL完了後にファイルのパスをffmpegへ渡す（6.1）
   ④ DL完了 → <videoId>.dl を <videoId>.<ext> にrename → JSONを確定（7.3）→ 実行中DLの表から外す
 ```
 

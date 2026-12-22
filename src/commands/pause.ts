@@ -1,0 +1,18 @@
+import type { ChatInputCommandInteraction } from 'discord.js';
+import { requireSession } from '../music/guards.js';
+
+export const data = {
+  name: 'pause',
+  description: '再生を一時停止',
+  contexts: [0], // サーバー内のみ
+};
+
+export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
+  const session = await requireSession(interaction);
+  if (!session) return;
+  if (!session.pause()) {
+    await interaction.reply({ content: '❌ 再生中の曲がありません。', ephemeral: true });
+    return;
+  }
+  await interaction.reply('⏸ 一時停止しました。');
+}

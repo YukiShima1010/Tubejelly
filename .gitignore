@@ -19,3 +19,5 @@ data/
 
 # VS Code
 *.code-workspace
+# VC再生のキャッシュ（ローカル実行時）
+/cache/

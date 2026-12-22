@@ -3,6 +3,8 @@ services:
     build: .
     container_name: tubejelly-bot
     restart: unless-stopped
+    # PID 1で停止シグナルを正しく扱い、ffmpeg・yt-dlpの子プロセスを残さない
+    init: true
     env_file:
       - .env
     environment:
@@ -20,6 +22,8 @@ services:
       - /home/yukishima1010/jellyfin/media/ittu-video:/ittu-video
       # Chrome拡張機能の連携情報（トークンのハッシュ）を永続化
       - tubejelly-data:/app/data
+      # VC音楽再生のキャッシュ（7日間保持。Jellyfinのライブラリとは別）
+      - tubejelly-cache:/app/cache
     networks:
       - tubejelly-network
     # リソース制限（オプション）
@@ -48,3 +52,4 @@ networks:
 
 volumes:
   tubejelly-data:
+  tubejelly-cache:
