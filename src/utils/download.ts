@@ -5,7 +5,13 @@ import path from 'path';
 import { URL } from 'url';
 import type { Message } from 'discord.js';
 import type { VideoInfo, PlaylistInfo, DownloadResult, BatchDownloadResult } from '../types.js';
-import { checkFileExists, getFileSize, formatFileSize, formatDuration } from './fileManager.js';
+import {
+  checkFileExists,
+  getFileSize,
+  formatFileSize,
+  formatDuration,
+  sanitizeFilename,
+} from './fileManager.js';
 import { updateMetadata } from './metadata.js';
 
 // YouTube URLのパターン
@@ -229,11 +235,7 @@ export async function downloadAsMP3(
   customMetadata?: { title?: string; artist?: string; album?: string },
   progressPrefix = ''
 ): Promise<DownloadResult> {
-  const sanitize = (str: string) =>
-    str
-      .replace(/[/\\?%*:|"<>]/g, '-')
-      .replace(/\s+/g, ' ')
-      .trim();
+  const sanitize = sanitizeFilename;
 
   // メタデータが指定されている場合はそれを使用
   const finalTitle = customMetadata?.title || videoInfo.title;
@@ -304,7 +306,8 @@ export async function downloadAsMP3(
       '--add-metadata',
       '--embed-thumbnail',
       '--output',
-      outputPath.replace('.mp3', '.%(ext)s'),
+      // 拡張子だけを yt-dlp のテンプレートに置き換える（フォルダ名の「.mp3」は残す）
+      `${outputPath.slice(0, -'.mp3'.length)}.%(ext)s`,
       '--no-playlist',
       '--progress',
       '--newline',
@@ -378,11 +381,7 @@ export async function downloadAsVideo(
   basePath: string,
   progressPrefix = ''
 ): Promise<DownloadResult> {
-  const sanitize = (value: string) =>
-    value
-      .replace(/[/\\?%*:|"<>]/g, '-')
-      .replace(/\s+/g, ' ')
-      .trim();
+  const sanitize = sanitizeFilename;
   const title = createDownloadTitle(videoInfo.title, videoInfo.author);
   const outputPath = path.join(basePath, `${sanitize(title)}.mp4`);
 

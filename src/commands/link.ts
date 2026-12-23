@@ -1,10 +1,11 @@
 import type { ChatInputCommandInteraction } from 'discord.js';
 import { getExtensionService } from '../extension/instance.js';
+import { DM_ONLY } from '../utils/commandScope.js';
 
 export const data = {
   name: 'link',
   description: 'Chrome拡張機能をアカウントに連携（拡張機能に表示された連携コードを入力）',
-  dm_permission: true,
+  ...DM_ONLY,
   options: [
     {
       name: 'code',

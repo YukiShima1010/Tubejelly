@@ -31,7 +31,14 @@ describe('拡張機能API', () => {
     return { skipped: false, filename: 'テスト曲.mp3', size: 10, successCount: 1, skippedCount: 0, failedCount: 0 };
   };
 
+  // サービスのログ（絵文字を含む）を止める。テスト中のログ出力は、Node 22 のテストランナーと
+  // 子プロセスの通信に混ざり「Unable to deserialize cloned data」でファイルごと失敗することがある
+  const originalLog = console.log;
+  const originalError = console.error;
+
   before(async () => {
+    console.log = () => {};
+    console.error = () => {};
     dir = await mkdtemp(path.join(tmpdir(), 'tubejelly-api-'));
     service = new ExtensionService(
       new TokenStore(path.join(dir, 'tokens.json')),
@@ -46,6 +53,8 @@ describe('拡張機能API', () => {
   after(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await rm(dir, { recursive: true, force: true });
+    console.log = originalLog;
+    console.error = originalError;
   });
 
   async function call(

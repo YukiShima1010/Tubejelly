@@ -1,6 +1,6 @@
 import { promises as fs } from 'fs';
 import path from 'path';
-import NodeID3 from 'node-id3';
+import { parseFile } from 'music-metadata';
 import type { MusicFileInfo, MusicMetadata, VideoFileInfo } from '../types.js';
 
 /**
@@ -57,67 +57,104 @@ export function formatFileSize(bytes: number): string {
  * 時間のフォーマット
  */
 export function formatDuration(seconds: number): string {
-  const minutes = Math.floor(seconds / 60);
-  const remainingSeconds = seconds % 60;
-  return `${minutes}:${remainingSeconds.toString().padStart(2, '0')}`;
+  const total = Math.max(Math.floor(seconds), 0);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const remainingSeconds = (total % 60).toString().padStart(2, '0');
+  return hours > 0
+    ? `${hours}:${minutes.toString().padStart(2, '0')}:${remainingSeconds}`
+    : `${minutes}:${remainingSeconds}`;
+}
+
+/** タグの読み取りを同時に行う件数（SDカード・USBディスクへの負荷を抑える） */
+const TAG_READ_CONCURRENCY = 4;
+
+/**
+ * 拡張子が一致するファイルを、サブフォルダも含めて集める
+ */
+async function collectFiles(basePath: string, extension: string, label: string): Promise<string[]> {
+  const found: string[] = [];
+
+  async function scanDirectory(dirPath: string): Promise<void> {
+    try {
+      const entries = await fs.readdir(dirPath, { withFileTypes: true });
+      for (const entry of entries) {
+        const fullPath = path.join(dirPath, entry.name);
+        if (entry.isDirectory()) {
+          await scanDirectory(fullPath);
+        } else if (entry.isFile() && entry.name.toLowerCase().endsWith(extension)) {
+          found.push(fullPath);
+        }
+      }
+    } catch (error) {
+      console.error(`${label}スキャンエラー: ${dirPath}`, error);
+    }
+  }
+
+  await scanDirectory(basePath);
+  return found;
+}
+
+/**
+ * 配列の各要素を、同時実行数を制限して処理する（結果の順序は入力と同じ）
+ */
+export async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  task: (item: T) => Promise<R>
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await task(items[index]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(Math.max(limit, 1), items.length) }, worker));
+  return results;
+}
+
+/**
+ * MP3のタグ（曲名・アーティスト・アルバム）を読む。
+ * music-metadata はタグ部分だけを非同期で読む（node-id3 の read はファイル全体を同期で読み、
+ * イベントループを止めてVC再生が途切れるため使わない）
+ */
+export async function readTags(filePath: string): Promise<MusicMetadata> {
+  try {
+    const { common } = await parseFile(filePath, { duration: false, skipCovers: true });
+    return { title: common.title, artist: common.artist, album: common.album };
+  } catch {
+    // タグの読み取り失敗は無視（ファイル名だけで表示する）
+    return {};
+  }
+}
+
+/**
+ * ファイル名順に並べて、1始まりの番号を振る
+ */
+function assignIndexes<T extends { index: number; filename: string }>(files: T[]): T[] {
+  files.sort((a, b) => a.filename.localeCompare(b.filename));
+  files.forEach((file, index) => {
+    file.index = index + 1;
+  });
+  return files;
 }
 
 /**
  * 音楽ディレクトリ内のすべてのMP3ファイルを取得
  */
 export async function getAllMusicFiles(basePath: string): Promise<MusicFileInfo[]> {
-  const files: MusicFileInfo[] = [];
-
-  async function scanDirectory(dirPath: string): Promise<void> {
-    try {
-      const entries = await fs.readdir(dirPath, { withFileTypes: true });
-
-      for (const entry of entries) {
-        const fullPath = path.join(dirPath, entry.name);
-
-        if (entry.isDirectory()) {
-          await scanDirectory(fullPath);
-        } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.mp3')) {
-          const size = await getFileSize(fullPath);
-
-          // メタデータを読み取り
-          let metadata: MusicMetadata = {};
-          try {
-            const tags = NodeID3.read(fullPath);
-            if (tags) {
-              metadata = {
-                title: tags.title,
-                artist: tags.artist,
-                album: tags.album,
-              };
-            }
-          } catch {
-            // メタデータ読み取り失敗は無視
-          }
-
-          files.push({
-            index: 0, // 後で設定
-            filename: entry.name,
-            path: fullPath,
-            size,
-            ...metadata,
-          });
-        }
-      }
-    } catch (error) {
-      console.error(`ディレクトリスキャンエラー: ${dirPath}`, error);
-    }
-  }
-
-  await scanDirectory(basePath);
-
-  // ファイル名でソートしてインデックスを設定
-  files.sort((a, b) => a.filename.localeCompare(b.filename));
-  files.forEach((file, index) => {
-    file.index = index + 1;
+  const paths = await collectFiles(basePath, '.mp3', 'ディレクトリ');
+  const files = await mapWithConcurrency(paths, TAG_READ_CONCURRENCY, async (fullPath) => {
+    const [size, tags] = await Promise.all([getFileSize(fullPath), readTags(fullPath)]);
+    const info: MusicFileInfo = { index: 0, filename: path.basename(fullPath), path: fullPath, size };
+    if (tags.title) info.title = tags.title;
+    if (tags.artist) info.artist = tags.artist;
+    if (tags.album) info.album = tags.album;
+    return info;
   });
-
-  return files;
+  return assignIndexes(files);
 }
 
 /**
@@ -132,35 +169,14 @@ export async function getMusicFileByIndex(
 }
 
 export async function getAllVideoFiles(basePath: string): Promise<VideoFileInfo[]> {
-  const files: VideoFileInfo[] = [];
-
-  async function scanDirectory(dirPath: string): Promise<void> {
-    try {
-      const entries = await fs.readdir(dirPath, { withFileTypes: true });
-      for (const entry of entries) {
-        const fullPath = path.join(dirPath, entry.name);
-        if (entry.isDirectory()) {
-          await scanDirectory(fullPath);
-        } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.mp4')) {
-          files.push({
-            index: 0,
-            filename: entry.name,
-            path: fullPath,
-            size: await getFileSize(fullPath),
-          });
-        }
-      }
-    } catch (error) {
-      console.error(`動画ディレクトリスキャンエラー: ${dirPath}`, error);
-    }
-  }
-
-  await scanDirectory(basePath);
-  files.sort((a, b) => a.filename.localeCompare(b.filename));
-  files.forEach((file, index) => {
-    file.index = index + 1;
-  });
-  return files;
+  const paths = await collectFiles(basePath, '.mp4', '動画ディレクトリ');
+  const files = await mapWithConcurrency(paths, TAG_READ_CONCURRENCY, async (fullPath) => ({
+    index: 0,
+    filename: path.basename(fullPath),
+    path: fullPath,
+    size: await getFileSize(fullPath),
+  }));
+  return assignIndexes(files);
 }
 
 export async function getVideoFileByIndex(

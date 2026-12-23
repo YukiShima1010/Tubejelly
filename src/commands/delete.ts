@@ -1,34 +1,28 @@
 import type { ChatInputCommandInteraction } from 'discord.js';
 import { getMusicFileByIndex } from '../utils/fileManager.js';
-import { getUserMusicPath } from '../utils/userConfig.js';
+import { requireLibraryPath } from '../utils/libraryAccess.js';
 import { promises as fs } from 'fs';
 import chalk from 'chalk';
+import { DM_ONLY } from '../utils/commandScope.js';
 
 export const data = {
   name: 'delete',
   description: '曲を削除',
-  dm_permission: true,
+  ...DM_ONLY,
   options: [
     {
       name: 'index',
       type: 4, // INTEGER
       description: '削除する曲の番号（/listで確認）',
       required: true,
+      min_value: 1,
     },
   ],
 };
 
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
-  const userId = interaction.user.id;
-  const musicPath = await getUserMusicPath(userId);
-
-  if (!musicPath) {
-    await interaction.reply({
-      content: '❌ あなたはこのBotの使用が許可されていません。管理者に連絡してください。',
-      ephemeral: true,
-    });
-    return;
-  }
+  const musicPath = await requireLibraryPath(interaction, 'music');
+  if (!musicPath) return;
 
   const index = interaction.options.getInteger('index', true);
 

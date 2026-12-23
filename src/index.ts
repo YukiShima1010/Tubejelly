@@ -7,12 +7,13 @@ import {
   ActivityType,
   Collection,
   Partials,
-  type ButtonInteraction,
+  type ChatInputCommandInteraction,
+  type RepliableInteraction,
 } from 'discord.js';
 import { promises as fs } from 'fs';
 import * as dotenv from 'dotenv';
 import chalk from 'chalk';
-import { fileURLToPath } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
 import { dirname, join } from 'path';
 import { loadUserConfig } from './utils/userConfig.js';
 import { createLineWebhookHandler } from './line/webhook.js';
@@ -26,11 +27,12 @@ import {
   downloadVideoPlaylist,
   getPlaylistInfo,
   getVideoInfo,
-  normalizeYouTubePlaylistUrl,
-  normalizeYouTubeVideoUrl,
 } from './utils/download.js';
 import { getUserMusicPath, getUserVideoPath } from './utils/userConfig.js';
-import { getAllMusicFiles } from './utils/fileManager.js';
+import { checkCommandScope } from './utils/commandScope.js';
+import { findPastedYouTube, parseBooleanEnv } from './utils/urlPaste.js';
+import { ALL_ARTISTS_PREFIX, handleAllArtistsButton } from './commands/artists.js';
+import { getMusicManager } from './music/manager.js';
 
 dotenv.config();
 
@@ -42,6 +44,8 @@ const DISCORD_TOKEN = process.env.DISCORD_TOKEN;
 const LINE_CHANNEL_SECRET = process.env.LINE_CHANNEL_SECRET;
 const LINE_CHANNEL_ACCESS_TOKEN = process.env.LINE_CHANNEL_ACCESS_TOKEN;
 const LINE_WEBHOOK_PORT = Number(process.env.LINE_WEBHOOK_PORT ?? '3000');
+/** サーバーのチャンネルに貼られたYouTubeのURLをダウンロードする（DMでは常に有効） */
+const GUILD_URL_DOWNLOAD = parseBooleanEnv(process.env.DISCORD_GUILD_URL_DOWNLOAD, true);
 
 if (!DISCORD_TOKEN) {
   console.error(chalk.red('❌ DISCORD_TOKEN が設定されていません'));
@@ -55,6 +59,7 @@ const client = new Client({
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.MessageContent,
     GatewayIntentBits.DirectMessages,
+    GatewayIntentBits.GuildVoiceStates, // VC内の人数の把握（全員退出で自動退出）
   ],
   partials: [Partials.Channel], // DMチャンネルのキャッシュを有効化
 });
@@ -64,9 +69,11 @@ interface Command {
   data: {
     name: string;
     description: string;
-    options?: any[];
+    /** 表示先（src/utils/commandScope.ts） */
+    contexts?: number[];
+    options?: unknown[];
   };
-  execute: (interaction: any) => Promise<void>;
+  execute: (interaction: ChatInputCommandInteraction) => Promise<void>;
 }
 
 const commands = new Collection<string, Command>();
@@ -105,11 +112,15 @@ async function ensureUserDirs(): Promise<void> {
 // コマンドを動的にロード
 async function loadCommands() {
   const commandsPath = join(__dirname, 'commands');
-  const commandFiles = (await fs.readdir(commandsPath)).filter((file) => file.endsWith('.js'));
+  // ビルド後は .js、開発時（tsx）は .ts を読む。テストと型定義は除く
+  const commandFiles = (await fs.readdir(commandsPath)).filter(
+    (file) => /\.(js|ts)$/.test(file) && !/\.(test|d)\.(js|ts)$/.test(file)
+  );
 
   for (const file of commandFiles) {
     const filePath = join(commandsPath, file);
-    const command = await import(filePath);
+    // Windowsの絶対パスはそのまま import できないため、file:// URL にする
+    const command = await import(pathToFileURL(filePath).href);
 
     if ('data' in command && 'execute' in command) {
       commands.set(command.data.name, command);
@@ -158,6 +169,13 @@ client.once(Events.ClientReady, async (c) => {
 
   // スラッシュコマンドを登録
   await registerCommands();
+
+  // VC音楽再生のキャッシュ（起動時の清掃と定期清掃）
+  await getMusicManager()
+    .start()
+    .catch((error) => {
+      console.error(chalk.red('❌ 音楽キャッシュの準備に失敗:'), error);
+    });
 
   console.log(chalk.green.bold(`\n🚀 準備完了！コマンドを受け付けています。\n`));
 });
@@ -211,20 +229,49 @@ function startHttpServerIfNeeded(): void {
   });
 }
 
-// インタラクション（スラッシュコマンド）の処理
+/**
+ * エラー時の返信。返信自体の失敗（トークン失効など）は記録だけして握りつぶす
+ */
+async function replyError(interaction: RepliableInteraction, content: string): Promise<void> {
+  try {
+    if (interaction.replied || interaction.deferred) {
+      await interaction.followUp({ content, ephemeral: true });
+    } else {
+      await interaction.reply({ content, ephemeral: true });
+    }
+  } catch (error) {
+    console.warn(chalk.yellow('⚠️ エラーの返信に失敗:'), error instanceof Error ? error.message : error);
+  }
+}
+
+// インタラクション（スラッシュコマンド・ボタン）の処理
 client.on(Events.InteractionCreate, async (interaction) => {
   if (interaction.isButton()) {
-    if (!interaction.customId.startsWith('artists_all:')) return;
-    await handleAllArtistsButton(interaction);
+    try {
+      if (interaction.customId.startsWith('vc:')) {
+        await getMusicManager().handleButton(interaction);
+      } else if (interaction.customId.startsWith(ALL_ARTISTS_PREFIX)) {
+        await handleAllArtistsButton(interaction);
+      }
+    } catch (error) {
+      console.error(chalk.red(`❌ ボタンの処理エラー: ${interaction.customId}`), error);
+      await replyError(interaction, '❌ ボタンの処理中にエラーが発生しました。');
+    }
     return;
   }
 
   if (!interaction.isChatInputCommand()) return;
 
   const command = commands.get(interaction.commandName);
-
   if (!command) {
     console.warn(chalk.yellow(`⚠️ 不明なコマンド: ${interaction.commandName}`));
+    return;
+  }
+
+  // コマンド一覧の反映が遅れて、表示先と違う場所から実行された場合（S-03）
+  const scopeError = checkCommandScope(command.data.contexts, interaction.inGuild());
+  if (scopeError) {
+    await replyError(interaction, scopeError);
     return;
   }
 
@@ -237,67 +284,17 @@ client.on(Events.InteractionCreate, async (interaction) => {
     await command.execute(interaction);
   } catch (error) {
     console.error(chalk.red(`❌ コマンド実行エラー: /${interaction.commandName}`), error);
-
-    const errorMessage = {
-      content: `❌ コマンドの実行中にエラーが発生しました。`,
-      ephemeral: true,
-    };
-
-    if (interaction.replied || interaction.deferred) {
-      await interaction.followUp(errorMessage);
-    } else {
-      await interaction.reply(errorMessage);
-    }
+    await replyError(interaction, '❌ コマンドの実行中にエラーが発生しました。');
   }
 });
 
-async function handleAllArtistsButton(interaction: ButtonInteraction): Promise<void> {
-  const [, ownerId] = interaction.customId.split(':');
-  if (ownerId !== interaction.user.id) {
-    await interaction.reply({ content: '❌ このボタンは実行できません。', ephemeral: true });
-    return;
-  }
-
-  const musicPath = await getUserMusicPath(interaction.user.id);
-  if (!musicPath) {
-    await interaction.reply({ content: '❌ 音楽保存先が未設定です。', ephemeral: true });
-    return;
-  }
-
-  await interaction.deferUpdate();
-  const files = await getAllMusicFiles(musicPath);
-  const artistMap = new Map<string, number>();
-  for (const file of files) {
-    const artist = file.artist || 'Unknown Artist';
-    artistMap.set(artist, (artistMap.get(artist) || 0) + 1);
-  }
-
-  const sortedArtists = Array.from(artistMap.entries()).sort((a, b) => b[1] - a[1]);
-  const header = `🎤 アーティスト一覧 (全 ${sortedArtists.length} アーティスト)\n\n`;
-  const chunks: string[] = [];
-  let current = header;
-  for (let i = 0; i < sortedArtists.length; i++) {
-    const line = `${i + 1}. ${sortedArtists[i][0]} (${sortedArtists[i][1]}曲)\n`;
-    if (current.length + line.length > 1900) {
-      chunks.push(current);
-      current = '';
-    }
-    current += line;
-  }
-  if (current) chunks.push(current);
-
-  await interaction.editReply({ content: chunks[0] || header, components: [] });
-  for (const chunk of chunks.slice(1)) {
-    await interaction.followUp(chunk);
-  }
-}
-
 client.on(Events.MessageCreate, async (message) => {
   if (message.author.bot) return;
+  const inDM = message.channel.isDMBased();
 
-  // Chrome拡張機能の連携コード（コードが他人に見えないよう、DMのみ受け付ける。サーバーでは /link を使う）
+  // Chrome拡張機能の連携コード（コードが他人に見えないよう、DMのみ受け付ける）
   const extensionService = getExtensionService();
-  if (extensionService && message.channel.isDMBased()) {
+  if (extensionService && inDM) {
     try {
       const pairingReply = await extensionService.handlePairingMessage(
         message.content,
@@ -314,22 +311,28 @@ client.on(Events.MessageCreate, async (message) => {
     }
   }
 
-  const url = message.content.match(/https?:\/\/[^\s<>{}"']+/i)?.[0];
-  if (!url) return;
+  // サーバーでの貼り付けは DISCORD_GUILD_URL_DOWNLOAD=false で無効にできる
+  if (!inDM && !GUILD_URL_DOWNLOAD) return;
 
-  const isVideo = message.content.includes('動画');
+  const pasted = findPastedYouTube(message.content);
+  if (!pasted) return;
+
+  const { isVideo } = pasted;
   const downloadPath = isVideo
     ? await getUserVideoPath(message.author.id)
     : await getUserMusicPath(message.author.id);
   if (!downloadPath) {
-    await message.channel.send(
-      isVideo ? '❌ MusicVideoの保存先が未設定です。' : '❌ 音楽の保存先が未設定です。'
-    );
+    // サーバーでは未登録の人の貼り付けに反応しない（会話のURL共有を邪魔しない）
+    if (inDM) {
+      await message.channel.send(
+        isVideo ? '❌ MusicVideoの保存先が未設定です。' : '❌ 音楽の保存先が未設定です。'
+      );
+    }
     return;
   }
 
   try {
-    const playlistUrl = normalizeYouTubePlaylistUrl(url);
+    const { playlistUrl } = pasted;
     if (playlistUrl) {
       const playlistInfo = await getPlaylistInfo(playlistUrl);
       if (playlistInfo.videos.length === 0) {
@@ -346,7 +349,7 @@ client.on(Events.MessageCreate, async (message) => {
       return;
     }
 
-    const videoUrl = normalizeYouTubeVideoUrl(url);
+    const { videoUrl } = pasted;
     if (!videoUrl) return;
     const videoInfo = await getVideoInfo(videoUrl);
     const result = isVideo
@@ -359,9 +362,18 @@ client.on(Events.MessageCreate, async (message) => {
     );
   } catch (error) {
     console.error(chalk.red('❌ URL貼り付けダウンロードエラー:'), error);
-    await message.channel.send(
-      `❌ ダウンロード失敗: ${error instanceof Error ? error.message : String(error)}`
-    );
+    await message.channel
+      .send(`❌ ダウンロード失敗: ${error instanceof Error ? error.message : String(error)}`)
+      .catch(() => {});
+  }
+});
+
+// VC内の人数が変わったときの自動退出
+client.on(Events.VoiceStateUpdate, (oldState, newState) => {
+  try {
+    getMusicManager().handleVoiceStateUpdate(oldState, newState);
+  } catch (error) {
+    console.error(chalk.red('❌ VC状態の処理エラー:'), error);
   }
 });
 
@@ -373,6 +385,25 @@ client.on(Events.Error, (error) => {
 process.on('unhandledRejection', (error) => {
   console.error(chalk.red('❌ 未処理のPromise拒否:'), error);
 });
+
+// 停止シグナル（docker stop）で、再生とダウンロードを止めてVCから退出してから終了する
+let shuttingDown = false;
+for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+  process.on(signal, () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(chalk.yellow(`\n🛑 ${signal} を受信。終了します...`));
+    const timer = setTimeout(() => process.exit(0), 5000);
+    timer.unref();
+    getMusicManager()
+      .shutdown()
+      .catch(() => {})
+      .finally(() => {
+        void client.destroy();
+        process.exit(0);
+      });
+  });
+}
 
 // HTTPサーバー（LINE Webhook・Chrome拡張機能API）はDiscordの準備状態に関係なく起動する
 startHttpServerIfNeeded();

@@ -1,17 +1,19 @@
 import type { ChatInputCommandInteraction } from 'discord.js';
+import chalk from 'chalk';
 import {
   getVideoInfo,
   downloadAsMP3,
   downloadAsVideo,
   normalizeYouTubeVideoUrl,
 } from '../utils/download.js';
-import { getUserMusicPath, getUserVideoPath } from '../utils/userConfig.js';
-import chalk from 'chalk';
+import { DM_ONLY } from '../utils/commandScope.js';
+import { createProgressAdapter, finishReply } from '../utils/interactionProgress.js';
+import { errorText, requireLibraryPath } from '../utils/libraryAccess.js';
 
 export const data = {
   name: 'add',
   description: 'YouTube動画をMP3としてダウンロード',
-  dm_permission: true,
+  ...DM_ONLY,
   options: [
     {
       name: 'url',
@@ -50,28 +52,15 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
   const userId = interaction.user.id;
   const url = interaction.options.getString('url', true);
   const downloadVideo = interaction.options.getBoolean('video') ?? false;
-  const downloadPath = downloadVideo
-    ? await getUserVideoPath(userId)
-    : await getUserMusicPath(userId);
+  const downloadPath = await requireLibraryPath(interaction, downloadVideo ? 'video' : 'music');
+  if (!downloadPath) return;
 
-  if (!downloadPath) {
-    await interaction.reply({
-      content: '❌ この種類のダウンロードが許可されていないか、保存先が未設定です。',
-      ephemeral: true,
-    });
-    return;
-  }
   const customTitle = interaction.options.getString('title') || undefined;
   const customArtist = interaction.options.getString('artist') || undefined;
   const customAlbum = interaction.options.getString('album') || undefined;
   const normalizedUrl = normalizeYouTubeVideoUrl(url);
-
-  // URLバリデーション
   if (!normalizedUrl) {
-    await interaction.reply({
-      content: '❌ 無効なYouTube動画URLです。',
-      ephemeral: true,
-    });
+    await interaction.reply({ content: '❌ 無効なYouTube動画URLです。', ephemeral: true });
     return;
   }
 
@@ -79,43 +68,21 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
 
   try {
     console.log(chalk.blue(`📥 ダウンロード開始: ${normalizedUrl} (ユーザー: ${userId})`));
-
-    // 動画情報を取得
     const videoInfo = await getVideoInfo(normalizedUrl);
-
-    // カスタムメタデータを構築
-    const customMetadata = {
-      title: customTitle,
-      artist: customArtist,
-      album: customAlbum,
-    };
-
-    // ダウンロード実行（Messageオブジェクトの代わりにinteractionを使用）
-    const message = await interaction.fetchReply();
-
-    // MessageオブジェクトをMock
-    const mockMessage = {
-      channel: {
-        send: async (content: string) => {
-          await interaction.followUp(content);
-          return message;
-        },
-      },
-    } as any;
+    const progress = createProgressAdapter(interaction);
 
     const result = downloadVideo
-      ? await downloadAsVideo(normalizedUrl, videoInfo, mockMessage, downloadPath)
-      : await downloadAsMP3(
-          normalizedUrl,
-          videoInfo,
-          mockMessage,
-          downloadPath,
-          customMetadata
-        );
+      ? await downloadAsVideo(normalizedUrl, videoInfo, progress, downloadPath)
+      : await downloadAsMP3(normalizedUrl, videoInfo, progress, downloadPath, {
+          title: customTitle,
+          artist: customArtist,
+          album: customAlbum,
+        });
 
     if (result.skipped) {
-      await interaction.editReply(
-        `⏭️ **スキップ**\n` + `この曲は既にダウンロード済みです。\n` + `📁 ${result.filename}`
+      await finishReply(
+        interaction,
+        `⏭️ **スキップ**\nこの曲は既にダウンロード済みです。\n📁 ${result.filename}`
       );
     } else {
       const metadataInfo = [];
@@ -123,7 +90,8 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
       if (customArtist) metadataInfo.push(`👤 ${customArtist}`);
       if (customAlbum) metadataInfo.push(`💿 ${customAlbum}`);
 
-      await interaction.editReply(
+      await finishReply(
+        interaction,
         `✅ **ダウンロード完了！**\n` +
           `📁 ${result.filename}\n` +
           (metadataInfo.length > 0 ? metadataInfo.join('\n') + '\n' : '') +
@@ -134,9 +102,6 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     console.log(chalk.green(`✓ ダウンロード完了: ${result.filename}`));
   } catch (error) {
     console.error(chalk.red('✗ ダウンロードエラー:'), error);
-    await interaction.editReply(
-      `❌ **ダウンロード失敗**\n` +
-        `エラー: ${error instanceof Error ? error.message : String(error)}`
-    );
+    await finishReply(interaction, `❌ **ダウンロード失敗**\nエラー: ${errorText(error)}`);
   }
 }

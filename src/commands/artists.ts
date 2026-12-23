@@ -1,14 +1,21 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, type ChatInputCommandInteraction } from 'discord.js';
-import { getAllMusicFiles } from '../utils/fileManager.js';
-import { updateMetadata } from '../utils/metadata.js';
-import { organizeFile } from '../utils/metadata.js';
-import { getUserMusicPath } from '../utils/userConfig.js';
+import {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  type ButtonInteraction,
+  type ChatInputCommandInteraction,
+} from 'discord.js';
 import chalk from 'chalk';
+import { getAllMusicFiles } from '../utils/fileManager.js';
+import { DM_ONLY } from '../utils/commandScope.js';
+import { chunkLines, countArtists, renameArtist } from '../utils/library.js';
+import { errorText, requireLibraryPath } from '../utils/libraryAccess.js';
+import { getUserMusicPath } from '../utils/userConfig.js';
 
 export const data = {
   name: 'artists',
   description: 'アーティスト一覧の表示・アーティスト名の一括変更',
-  dm_permission: true,
+  ...DM_ONLY,
   options: [
     {
       name: 'list',
@@ -37,20 +44,15 @@ export const data = {
   ],
 };
 
-export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
-  const userId = interaction.user.id;
-  const musicPath = await getUserMusicPath(userId);
+/** 一覧で最初に表示するアーティスト数（それ以上は「全て表示」ボタン） */
+const LIST_PREVIEW = 30;
+export const ALL_ARTISTS_PREFIX = 'artists_all:';
 
-  if (!musicPath) {
-    await interaction.reply({
-      content: '❌ あなたはこのBotの使用が許可されていません。管理者に連絡してください。',
-      ephemeral: true,
-    });
-    return;
-  }
+export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
+  const musicPath = await requireLibraryPath(interaction, 'music');
+  if (!musicPath) return;
 
   const subCommand = interaction.options.getSubcommand();
-
   if (subCommand === 'list') {
     await handleList(interaction, musicPath);
   } else if (subCommand === 'rename') {
@@ -61,65 +63,36 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
 /**
  * アーティスト一覧を表示
  */
-async function handleList(
-  interaction: ChatInputCommandInteraction,
-  musicPath: string
-): Promise<void> {
+async function handleList(interaction: ChatInputCommandInteraction, musicPath: string): Promise<void> {
   await interaction.deferReply();
 
   try {
-    console.log(chalk.blue('🎤 アーティスト一覧取得中...'));
-
     const files = await getAllMusicFiles(musicPath);
-
     if (files.length === 0) {
       await interaction.editReply('📂 音楽ライブラリは空です。');
       return;
     }
 
-    // アーティストごとに曲数を集計
-    const artistMap = new Map<string, number>();
-
-    for (const file of files) {
-      const artist = file.artist || 'Unknown Artist';
-      artistMap.set(artist, (artistMap.get(artist) || 0) + 1);
+    const artists = countArtists(files);
+    let message = `🎤 **アーティスト一覧** (全 ${artists.length} アーティスト)\n\n`;
+    message += artists
+      .slice(0, LIST_PREVIEW)
+      .map(([artist, count], i) => `**${i + 1}.** ${artist} — ${count}曲`)
+      .join('\n');
+    if (artists.length > LIST_PREVIEW) {
+      message += `\n\n...他 ${artists.length - LIST_PREVIEW} アーティスト`;
     }
-
-    // 曲数の降順でソート
-    const sortedArtists = Array.from(artistMap.entries()).sort((a, b) => b[1] - a[1]);
-
-    let message = `🎤 **アーティスト一覧** (全 ${sortedArtists.length} アーティスト)\n\n`;
-
-    for (let i = 0; i < Math.min(sortedArtists.length, 30); i++) {
-      const [artist, count] = sortedArtists[i];
-      message += `**${i + 1}.** ${artist} — ${count}曲\n`;
-    }
-
-    if (sortedArtists.length > 30) {
-      message += `\n...他 ${sortedArtists.length - 30} アーティスト`;
-    }
-
-    message += `\n\n💡 アーティスト名を変更するには:\n`;
-    message += `\`/artists rename old:旧名 new:新名\``;
-
-    // 2000文字制限対策
+    message += `\n\n💡 アーティスト名を変更するには:\n\`/artists rename old:旧名 new:新名\``;
     if (message.length > 2000) {
-      message = `🎤 **アーティスト一覧** (全 ${sortedArtists.length} アーティスト)\n\n`;
-      for (let i = 0; i < Math.min(sortedArtists.length, 40); i++) {
-        const [artist, count] = sortedArtists[i];
-        message += `${i + 1}. ${artist} (${count}曲)\n`;
-      }
-      if (sortedArtists.length > 40) {
-        message += `...他 ${sortedArtists.length - 40} アーティスト`;
-      }
+      message = `${message.slice(0, 1998)}…`;
     }
 
     const components =
-      sortedArtists.length > 30
+      artists.length > LIST_PREVIEW
         ? [
             new ActionRowBuilder<ButtonBuilder>().addComponents(
               new ButtonBuilder()
-                .setCustomId(`artists_all:${interaction.user.id}`)
+                .setCustomId(`${ALL_ARTISTS_PREFIX}${interaction.user.id}`)
                 .setLabel('全て表示')
                 .setStyle(ButtonStyle.Secondary)
             ),
@@ -127,23 +100,47 @@ async function handleList(
         : [];
 
     await interaction.editReply({ content: message, components });
-    console.log(chalk.green(`✓ アーティスト一覧表示: ${sortedArtists.length}件`));
+    console.log(chalk.green(`✓ アーティスト一覧表示: ${artists.length}件`));
   } catch (error) {
     console.error(chalk.red('✗ アーティスト一覧取得エラー:'), error);
-    await interaction.editReply(
-      `❌ **エラー**\n` +
-        `アーティスト一覧の取得に失敗しました: ${error instanceof Error ? error.message : String(error)}`
-    );
+    await interaction.editReply(`❌ **エラー**\nアーティスト一覧の取得に失敗しました: ${errorText(error)}`);
+  }
+}
+
+/**
+ * 「全て表示」ボタン。押せるのは一覧を表示した本人だけ
+ */
+export async function handleAllArtistsButton(interaction: ButtonInteraction): Promise<void> {
+  const ownerId = interaction.customId.slice(ALL_ARTISTS_PREFIX.length);
+  if (ownerId !== interaction.user.id) {
+    await interaction.reply({ content: '❌ このボタンは実行できません。', ephemeral: true });
+    return;
+  }
+
+  const musicPath = await getUserMusicPath(interaction.user.id);
+  if (!musicPath) {
+    await interaction.reply({ content: '❌ 音楽保存先が未設定です。', ephemeral: true });
+    return;
+  }
+
+  await interaction.deferUpdate();
+  const artists = countArtists(await getAllMusicFiles(musicPath));
+  const header = `🎤 アーティスト一覧 (全 ${artists.length} アーティスト)\n\n`;
+  const chunks = chunkLines(
+    header,
+    artists.map(([artist, count], i) => `${i + 1}. ${artist} (${count}曲)`)
+  );
+
+  await interaction.editReply({ content: chunks[0] ?? header, components: [] });
+  for (const chunk of chunks.slice(1)) {
+    await interaction.followUp(chunk);
   }
 }
 
 /**
  * アーティスト名を一括変更
  */
-async function handleRename(
-  interaction: ChatInputCommandInteraction,
-  musicPath: string
-): Promise<void> {
+async function handleRename(interaction: ChatInputCommandInteraction, musicPath: string): Promise<void> {
   const oldName = interaction.options.getString('old', true);
   const newName = interaction.options.getString('new', true);
 
@@ -151,15 +148,9 @@ async function handleRename(
 
   try {
     console.log(chalk.blue(`✏️ アーティスト名変更: "${oldName}" → "${newName}"`));
+    const result = await renameArtist(musicPath, oldName, newName);
 
-    const files = await getAllMusicFiles(musicPath);
-
-    // 対象ファイルを検索
-    const targetFiles = files.filter(
-      (file) => file.artist === oldName || (!file.artist && oldName === 'Unknown Artist')
-    );
-
-    if (targetFiles.length === 0) {
+    if (result.targets === 0) {
       await interaction.editReply(
         `❌ アーティスト「${oldName}」の曲が見つかりませんでした。\n` +
           `\`/artists list\` コマンドでアーティスト一覧を確認してください。`
@@ -167,66 +158,19 @@ async function handleRename(
       return;
     }
 
-    await interaction.editReply(
-      `🔄 **アーティスト名変更中...**\n` +
-        `「${oldName}」→「${newName}」\n` +
-        `対象: ${targetFiles.length}曲`
-    );
-
-    let successCount = 0;
-    let failCount = 0;
-
-    for (const file of targetFiles) {
-      try {
-        // メタデータを更新
-        const metadata = {
-          title: file.title || file.filename.replace('.mp3', ''),
-          artist: newName,
-          album: file.album,
-        };
-
-        const updateSuccess = await updateMetadata(file.path, metadata);
-
-        if (!updateSuccess) {
-          failCount++;
-          continue;
-        }
-
-        // アルバムが設定されている場合、ファイルを移動
-        if (file.album && file.title) {
-          try {
-            await organizeFile(file.path, newName, file.album, file.title, musicPath);
-          } catch {
-            // ファイル移動が失敗してもメタデータは更新済みなので成功扱い
-          }
-        }
-
-        successCount++;
-      } catch {
-        failCount++;
-      }
-    }
-
     let resultMessage = `✅ **アーティスト名変更完了**\n\n`;
     resultMessage += `🎤 「${oldName}」→「${newName}」\n`;
-    resultMessage += `✅ 成功: ${successCount}曲\n`;
-
-    if (failCount > 0) {
-      resultMessage += `❌ 失敗: ${failCount}曲\n`;
-    }
-
+    resultMessage += `✅ 成功: ${result.success}曲\n`;
+    if (result.failed > 0) resultMessage += `❌ 失敗: ${result.failed}曲\n`;
     await interaction.editReply(resultMessage);
 
     console.log(
       chalk.green(
-        `✓ アーティスト名変更完了: "${oldName}" → "${newName}" (成功=${successCount}, 失敗=${failCount})`
+        `✓ アーティスト名変更完了: "${oldName}" → "${newName}" (成功=${result.success}, 失敗=${result.failed})`
       )
     );
   } catch (error) {
     console.error(chalk.red('✗ アーティスト名変更エラー:'), error);
-    await interaction.editReply(
-      `❌ **エラー**\n` +
-        `アーティスト名の変更に失敗しました: ${error instanceof Error ? error.message : String(error)}`
-    );
+    await interaction.editReply(`❌ **エラー**\nアーティスト名の変更に失敗しました: ${errorText(error)}`);
   }
 }

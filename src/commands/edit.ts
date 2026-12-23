@@ -1,19 +1,22 @@
 import type { ChatInputCommandInteraction } from 'discord.js';
 import { getMusicFileByIndex } from '../utils/fileManager.js';
 import { setMetadataAndOrganize } from '../utils/metadata.js';
-import { getUserMusicPath } from '../utils/userConfig.js';
+import { titleFromFilename } from '../utils/library.js';
+import { requireLibraryPath } from '../utils/libraryAccess.js';
 import chalk from 'chalk';
+import { DM_ONLY } from '../utils/commandScope.js';
 
 export const data = {
   name: 'edit',
   description: '曲のメタデータを編集',
-  dm_permission: true,
+  ...DM_ONLY,
   options: [
     {
       name: 'index',
       type: 4, // INTEGER
       description: '曲の番号（/listで確認）',
       required: true,
+      min_value: 1,
     },
     {
       name: 'title',
@@ -37,16 +40,8 @@ export const data = {
 };
 
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
-  const userId = interaction.user.id;
-  const musicPath = await getUserMusicPath(userId);
-
-  if (!musicPath) {
-    await interaction.reply({
-      content: '❌ あなたはこのBotの使用が許可されていません。管理者に連絡してください。',
-      ephemeral: true,
-    });
-    return;
-  }
+  const musicPath = await requireLibraryPath(interaction, 'music');
+  if (!musicPath) return;
 
   const index = interaction.options.getInteger('index', true);
   const newTitle = interaction.options.getString('title') || undefined;
@@ -80,7 +75,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
 
     // 現在のメタデータと新しいメタデータをマージ
     const metadata = {
-      title: newTitle || file.title || file.filename.replace('.mp3', ''),
+      title: newTitle || file.title || titleFromFilename(file.filename),
       artist: newArtist || file.artist || 'Unknown Artist',
       album: newAlbum || file.album,
     };
