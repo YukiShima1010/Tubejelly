@@ -1,10 +1,11 @@
 import type { ChatInputCommandInteraction } from 'discord.js';
 import { requireSession } from '../music/guards.js';
+import { GUILD_ONLY } from '../utils/commandScope.js';
 
 export const data = {
   name: 'resume',
   description: '一時停止を解除して再生を再開',
-  contexts: [0], // サーバー内のみ
+  ...GUILD_ONLY,
 };
 
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {

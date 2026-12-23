@@ -13,7 +13,7 @@ import {
   type AudioResource,
   type VoiceConnection,
 } from '@discordjs/voice';
-import type { Message, SendableChannels, VoiceBasedChannel } from 'discord.js';
+import { DiscordAPIError, RESTJSONErrorCodes, type Message, type SendableChannels, type VoiceBasedChannel } from 'discord.js';
 import chalk from 'chalk';
 import type { MusicConfig } from './config.js';
 import { PlaybackEngine, type EngineHooks } from './engine.js';
@@ -65,6 +65,10 @@ export type AddResult =
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+function isUnknownMessage(error: unknown): boolean {
+  return error instanceof DiscordAPIError && error.code === RESTJSONErrorCodes.UnknownMessage;
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -93,6 +97,8 @@ export class VoiceSession {
   private connection: VoiceConnection | undefined;
   private resource: AudioResource | undefined;
   private nowPlaying: Message | undefined;
+  /** Now Playing に表示している曲（終了表示に使う。/stop でキューが空になっても残す） */
+  private shownTrack: Track | undefined;
   private paused = false;
   private fromCache = false;
   private currentCompleted = false;
@@ -138,6 +144,18 @@ export class VoiceSession {
 
   get isDestroyed(): boolean {
     return this.destroyed;
+  }
+
+  /**
+   * 待機中（再生・読み込み中の曲も、取得中の予約枠もない）。別のVCからの /play で移動してよい
+   */
+  get isIdle(): boolean {
+    return !this.engine.isActive && !this.queue.tracks.some((track) => track.status === 'resolving');
+  }
+
+  /** 今の曲の再生位置（秒） */
+  get positionSec(): number {
+    return Math.floor((this.resource?.playbackDuration ?? 0) / 1000);
   }
 
   /** 現在・次に再生する動画ID（キャッシュの掃除から守る） */
@@ -229,11 +247,9 @@ export class VoiceSession {
 
     const last = this.nowPlaying;
     this.nowPlaying = undefined;
-    if (last) {
-      const track = this.queue.current;
-      if (track) {
-        await last.edit(this.render('ended', reason ?? '終了', track)).catch(() => {});
-      }
+    const track = this.shownTrack ?? this.queue.current;
+    if (last && track) {
+      await last.edit(this.render('ended', reason ?? '終了', track)).catch(() => {});
     }
     if (reason && !options.silent) {
       await this.notify(`👋 ${reason}`);
@@ -298,6 +314,13 @@ export class VoiceSession {
 
   async setLoop(mode: LoopMode): Promise<void> {
     await this.engine.setLoop(mode);
+  }
+
+  /**
+   * 前の曲へ（再生位置が5秒以上なら今の曲を最初から。D-08）
+   */
+  previous(): Promise<Track | null> {
+    return this.engine.previous(this.positionSec);
   }
 
   /**
@@ -395,6 +418,7 @@ export class VoiceSession {
     this.clearIdleTimer();
     const previous = this.nowPlaying;
     this.nowPlaying = undefined;
+    this.shownTrack = track;
     previous?.delete().catch(() => {});
     this.postNowPlaying(track);
     this.schedulePrefetch();
@@ -410,10 +434,10 @@ export class VoiceSession {
     this.resource = undefined;
     const message = this.nowPlaying;
     this.nowPlaying = undefined;
-    const last = this.queue.tracks.at(-1);
-    if (message && last) {
+    const shown = this.shownTrack;
+    if (message && shown) {
       const reason = info.stopped ? '停止しました' : info.halted ? '連続して失敗したため停止しました' : '再生終了';
-      void message.edit(this.render('ended', reason, last)).catch(() => {});
+      void message.edit(this.render('ended', reason, shown)).catch(() => {});
     }
     if (info.halted) {
       void this.notify('⛔ 続けて再生に失敗したため、再生を停止しました。');
@@ -435,7 +459,7 @@ export class VoiceSession {
       track,
       status,
       endedReason,
-      positionSec: Math.floor((this.resource?.playbackDuration ?? 0) / 1000),
+      positionSec: this.positionSec,
       loop: this.queue.loop,
       queueIndex: Math.max(this.queue.cursor, 0) + 1,
       queueSize: this.queue.size,
@@ -475,7 +499,13 @@ export class VoiceSession {
       const message = this.nowPlaying;
       const track = this.queue.current;
       if (!message || !track || !this.engine.isActive) return;
-      void message.edit(this.render(this.paused ? 'paused' : 'playing', undefined, track)).catch(() => {});
+      message.edit(this.render(this.paused ? 'paused' : 'playing', undefined, track)).catch((error) => {
+        // 手動で削除されていたら送り直す（設計書10.3）。それ以外の失敗は次の更新に任せる
+        if (isUnknownMessage(error) && this.nowPlaying === message) {
+          this.nowPlaying = undefined;
+          this.postNowPlaying(track);
+        }
+      });
     }, REFRESH_DELAY_MS);
     this.refreshTimer.unref();
   }

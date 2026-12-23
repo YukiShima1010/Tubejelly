@@ -5,7 +5,7 @@ import type { LoopMode, Track } from './queue.js';
  * Now Playing の Embed とボタン（設計書 10章）。組み立ては純粋関数
  */
 
-export const BUTTON_ACTIONS = ['toggle', 'skip', 'stop', 'loop', 'shuffle', 'save'] as const;
+export const BUTTON_ACTIONS = ['previous', 'toggle', 'skip', 'stop', 'loop', 'shuffle', 'queue', 'save'] as const;
 export type ButtonAction = (typeof BUTTON_ACTIONS)[number];
 
 const CUSTOM_ID_PREFIX = 'vc';
@@ -126,7 +126,8 @@ export function buildNowPlaying(state: NowPlayingState): NowPlayingMessage {
 }
 
 /**
- * 1行に置けるボタンは5個まで。6個なので2行に分ける
+ * 1行に置けるボタンは5個まで。8個なので4個ずつ2行に分ける（S-05）
+ * 1行目: 再生の操作 / 2行目: キューの操作
  */
 function buildButtons(state: NowPlayingState): ActionRowBuilder<ButtonBuilder>[] {
   const button = (action: ButtonAction, emoji: string, label: string, style = ButtonStyle.Secondary) =>
@@ -134,6 +135,7 @@ function buildButtons(state: NowPlayingState): ActionRowBuilder<ButtonBuilder>[]
 
   return [
     new ActionRowBuilder<ButtonBuilder>().addComponents(
+      button('previous', '⏮', '前へ'),
       button('toggle', '⏯', state.status === 'paused' ? '再開' : '一時停止', ButtonStyle.Primary),
       button('skip', '⏭', 'スキップ'),
       button('stop', '⏹', '停止', ButtonStyle.Danger)
@@ -141,10 +143,16 @@ function buildButtons(state: NowPlayingState): ActionRowBuilder<ButtonBuilder>[]
     new ActionRowBuilder<ButtonBuilder>().addComponents(
       button('loop', '🔁', `ループ: ${LOOP_LABELS[state.loop]}`),
       button('shuffle', '🔀', 'シャッフル'),
+      button('queue', '📜', 'キュー'),
       button('save', '💾', '保存')
     ),
   ];
 }
+
+/**
+ * 同じVCにいなくても（同じサーバーにいれば）使えるボタン。表示と保存だけで、再生は変えない
+ */
+export const SAME_GUILD_ACTIONS: readonly ButtonAction[] = ['queue', 'save'];
 
 /**
  * ボタンの「ループ」を押したときの次のモード

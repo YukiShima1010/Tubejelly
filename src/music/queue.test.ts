@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   MAX_CONSECUTIVE_FAILURES,
   MusicQueue,
+  RESTART_THRESHOLD_SEC,
   shuffleInPlace,
   type AdvanceReason,
   type LoopMode,
@@ -359,5 +360,40 @@ describe('MusicQueue.peekNext', () => {
     assert.equal(queue.peekNext(), undefined);
     queue.setLoop('queue');
     assert.equal(queue.peekNext()?.id, 'a');
+  });
+});
+
+describe('MusicQueue.previousIndex（⏮ 前へ。D-08）', () => {
+  it('再生位置が5秒以上なら今の曲を最初から', () => {
+    const queue = createQueue(['a', 'b', 'c']);
+    queue.cursor = 1;
+    assert.equal(queue.previousIndex(RESTART_THRESHOLD_SEC), 1);
+    assert.equal(queue.previousIndex(120), 1);
+  });
+
+  it('5秒未満なら前の曲', () => {
+    const queue = createQueue(['a', 'b', 'c']);
+    queue.cursor = 2;
+    assert.equal(queue.previousIndex(RESTART_THRESHOLD_SEC - 1), 1);
+  });
+
+  it('先頭の曲では、loop=queue なら末尾の曲、それ以外は最初から', () => {
+    const queue = createQueue(['a', 'b', 'c']);
+    queue.cursor = 0;
+    assert.equal(queue.previousIndex(0), 0);
+    queue.setLoop('queue');
+    assert.equal(queue.previousIndex(0), 2);
+  });
+
+  it('最後まで再生して終了した後は最後の曲、未再生なら先頭', () => {
+    const queue = createQueue(['a', 'b']);
+    queue.cursor = 2;
+    assert.equal(queue.previousIndex(0), 1);
+    queue.cursor = -1;
+    assert.equal(queue.previousIndex(0), 0);
+  });
+
+  it('キューが空なら null', () => {
+    assert.equal(createQueue([]).previousIndex(0), null);
   });
 });

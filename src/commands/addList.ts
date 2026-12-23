@@ -1,4 +1,5 @@
 import type { ChatInputCommandInteraction } from 'discord.js';
+import chalk from 'chalk';
 import {
   getPlaylistInfo,
   downloadPlaylist,
@@ -6,13 +7,14 @@ import {
   normalizeYouTubePlaylistUrl,
 } from '../utils/download.js';
 import { formatFileSize } from '../utils/fileManager.js';
-import { getUserMusicPath, getUserVideoPath } from '../utils/userConfig.js';
-import chalk from 'chalk';
+import { DM_ONLY } from '../utils/commandScope.js';
+import { createProgressAdapter, finishReply, sendFollowUp } from '../utils/interactionProgress.js';
+import { errorText, requireLibraryPath } from '../utils/libraryAccess.js';
 
 export const data = {
   name: 'add_list',
   description: 'YouTubeプレイリストを一括ダウンロード',
-  dm_permission: true,
+  ...DM_ONLY,
   options: [
     {
       name: 'url',
@@ -37,6 +39,7 @@ export const data = {
       type: 4, // INTEGER
       description: '最大ダウンロード数（省略可）',
       required: false,
+      min_value: 1,
     },
     {
       name: 'video',
@@ -51,28 +54,15 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
   const userId = interaction.user.id;
   const url = interaction.options.getString('url', true);
   const downloadVideo = interaction.options.getBoolean('video') ?? false;
-  const downloadPath = downloadVideo
-    ? await getUserVideoPath(userId)
-    : await getUserMusicPath(userId);
+  const downloadPath = await requireLibraryPath(interaction, downloadVideo ? 'video' : 'music');
+  if (!downloadPath) return;
 
-  if (!downloadPath) {
-    await interaction.reply({
-      content: '❌ この種類のダウンロードが許可されていないか、保存先が未設定です。',
-      ephemeral: true,
-    });
-    return;
-  }
   const customArtist = interaction.options.getString('artist') || undefined;
   const customAlbum = interaction.options.getString('album') || undefined;
   const maxVideos = interaction.options.getInteger('max') || undefined;
   const normalizedUrl = normalizeYouTubePlaylistUrl(url);
-
-  // URLバリデーション
   if (!normalizedUrl) {
-    await interaction.reply({
-      content: '❌ 無効なYouTubeプレイリストURLです。',
-      ephemeral: true,
-    });
+    await interaction.reply({ content: '❌ 無効なYouTubeプレイリストURLです。', ephemeral: true });
     return;
   }
 
@@ -80,16 +70,15 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
 
   try {
     console.log(chalk.blue(`📋 プレイリスト情報取得中: ${normalizedUrl} (ユーザー: ${userId})`));
-
-    // プレイリスト情報を取得
     const playlistInfo = await getPlaylistInfo(normalizedUrl, maxVideos);
 
     if (playlistInfo.videos.length === 0) {
-      await interaction.editReply('❌ プレイリストに動画が見つかりませんでした。');
+      await finishReply(interaction, '❌ プレイリストに動画が見つかりませんでした。');
       return;
     }
 
-    await interaction.editReply(
+    await finishReply(
+      interaction,
       `📋 **プレイリスト: ${playlistInfo.title}**\n` +
         `🎵 動画数: ${playlistInfo.videos.length}件\n` +
         (customArtist ? `👤 アーティスト: ${customArtist}\n` : '') +
@@ -99,57 +88,31 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
 
     console.log(chalk.blue(`📥 一括ダウンロード開始: ${playlistInfo.videos.length}件`));
 
-    // MessageオブジェクトをMock
-    const message = await interaction.fetchReply();
-    const mockMessage = {
-      channel: {
-        send: async (content: string) => {
-          await interaction.followUp(content);
-          return message;
-        },
-      },
-    } as any;
-
-    // 一括ダウンロード実行
+    // 15分を超えてもよいよう、進捗はチャンネルへ直接送る
+    const progress = createProgressAdapter(interaction);
     const result = downloadVideo
-      ? await downloadVideoPlaylist(playlistInfo, mockMessage, downloadPath)
-      : await downloadPlaylist(
-          playlistInfo,
-          mockMessage,
-          downloadPath,
-          customAlbum,
-          customArtist
-        );
+      ? await downloadVideoPlaylist(playlistInfo, progress, downloadPath)
+      : await downloadPlaylist(playlistInfo, progress, downloadPath, customAlbum, customArtist);
 
-    // 結果を集計
     const successCount = result.successful.length;
     const skippedCount = result.skipped.length;
     const failedCount = result.failed.length;
 
     let resultMessage = `📊 **ダウンロード結果**\n\n`;
     resultMessage += `✅ 成功: ${successCount}件\n`;
-
-    if (skippedCount > 0) {
-      resultMessage += `⏭️ スキップ: ${skippedCount}件\n`;
-    }
-
-    if (failedCount > 0) {
-      resultMessage += `❌ 失敗: ${failedCount}件\n`;
-    }
-
+    if (skippedCount > 0) resultMessage += `⏭️ スキップ: ${skippedCount}件\n`;
+    if (failedCount > 0) resultMessage += `❌ 失敗: ${failedCount}件\n`;
     resultMessage += `💾 合計サイズ: ${formatFileSize(result.totalSize)}`;
 
     if (failedCount > 0) {
       resultMessage += `\n\n**失敗した動画:**\n`;
-      result.failed.slice(0, 5).forEach((fail) => {
+      for (const fail of result.failed.slice(0, 5)) {
         resultMessage += `• ${fail.video.title}\n`;
-      });
-      if (failedCount > 5) {
-        resultMessage += `...他 ${failedCount - 5}件\n`;
       }
+      if (failedCount > 5) resultMessage += `...他 ${failedCount - 5}件\n`;
     }
 
-    await interaction.followUp(resultMessage);
+    await sendFollowUp(interaction, resultMessage);
 
     console.log(
       chalk.green(
@@ -158,9 +121,6 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     );
   } catch (error) {
     console.error(chalk.red('✗ プレイリストダウンロードエラー:'), error);
-    await interaction.editReply(
-      `❌ **ダウンロード失敗**\n` +
-        `エラー: ${error instanceof Error ? error.message : String(error)}`
-    );
+    await finishReply(interaction, `❌ **ダウンロード失敗**\nエラー: ${errorText(error)}`);
   }
 }

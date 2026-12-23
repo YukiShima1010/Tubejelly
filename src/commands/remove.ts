@@ -1,10 +1,11 @@
 import type { ChatInputCommandInteraction } from 'discord.js';
 import { requireSession } from '../music/guards.js';
+import { GUILD_ONLY } from '../utils/commandScope.js';
 
 export const data = {
   name: 'remove',
   description: 'キューの曲を番号で削除',
-  contexts: [0], // サーバー内のみ
+  ...GUILD_ONLY,
   options: [
     {
       name: 'position',

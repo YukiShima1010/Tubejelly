@@ -225,6 +225,49 @@ describe('PlaybackEngine 手動操作（2曲飛ばない）', () => {
     assert.equal(h.opened.some((o) => o.id === 'b'), false);
   });
 
+  it('previous は5秒未満なら前の曲を、5秒以上なら今の曲を最初から1回だけ再生する', async () => {
+    const h = createHarness();
+    await startFresh(h, ['a', 'b', 'c']);
+    await h.engine.skip();
+    await tick();
+    await tick();
+    assert.deepEqual(h.played, ['a', 'b']);
+
+    const back = await h.engine.previous(1);
+    await tick();
+    await tick();
+    assert.equal(back?.id, 'a');
+    assert.deepEqual(h.played, ['a', 'b', 'a']);
+
+    const restart = await h.engine.previous(30);
+    await tick();
+    await tick();
+    assert.equal(restart?.id, 'a');
+    assert.deepEqual(h.played, ['a', 'b', 'a', 'a']);
+    assert.equal(h.queue.current?.id, 'a');
+  });
+
+  it('previous はキューの終了後なら最後の曲を再生し直す', async () => {
+    const h = createHarness();
+    await startFresh(h, ['a', 'b']);
+    await h.finishTrack();
+    await h.finishTrack();
+    assert.equal(h.engine.isActive, false);
+
+    const target = await h.engine.previous(0);
+    await tick();
+    await tick();
+    assert.equal(target?.id, 'b');
+    assert.equal(h.engine.isActive, true);
+    assert.deepEqual(h.played, ['a', 'b', 'b']);
+  });
+
+  it('previous はキューが空なら何もしない', async () => {
+    const h = createHarness();
+    assert.equal(await h.engine.previous(0), null);
+    assert.deepEqual(h.played, []);
+  });
+
   it('jump の範囲外は何もしない', async () => {
     const h = createHarness();
     await startFresh(h, ['a', 'b']);

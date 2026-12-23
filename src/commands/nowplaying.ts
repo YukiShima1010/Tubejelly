@@ -1,14 +1,16 @@
 import type { ChatInputCommandInteraction } from 'discord.js';
 import { requireSession } from '../music/guards.js';
+import { GUILD_ONLY } from '../utils/commandScope.js';
 
 export const data = {
   name: 'nowplaying',
   description: '再生中の曲を表示',
-  contexts: [0], // サーバー内のみ
+  ...GUILD_ONLY,
 };
 
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
-  const session = await requireSession(interaction);
+  // 同じサーバーにいればよい（設計書9章）
+  const session = await requireSession(interaction, { sameVoice: false });
   if (!session) return;
   const message = session.snapshot();
   if (!message) {

@@ -1,6 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  BUTTON_ACTIONS,
+  SAME_GUILD_ACTIONS,
   buildCustomId,
   buildNowPlaying,
   formatClock,
@@ -43,6 +45,15 @@ describe('customId', () => {
     const id = buildCustomId('a1b2c3', 'skip');
     assert.equal(id, 'vc:a1b2c3:skip');
     assert.deepEqual(parseCustomId(id), { sessionId: 'a1b2c3', action: 'skip' });
+  });
+
+  it('追加した操作（前へ・キュー）も解釈できる', () => {
+    assert.deepEqual(parseCustomId('vc:a1b2c3:previous'), { sessionId: 'a1b2c3', action: 'previous' });
+    assert.deepEqual(parseCustomId('vc:a1b2c3:queue'), { sessionId: 'a1b2c3', action: 'queue' });
+  });
+
+  it('同じサーバーにいれば使えるのは表示と保存だけ（再生を変える操作は含めない）', () => {
+    assert.deepEqual([...SAME_GUILD_ACTIONS].sort(), ['queue', 'save']);
   });
 
   it('形式が違うもの・未知の操作・不正なセッションIDは拒否する', () => {
@@ -117,27 +128,32 @@ describe('buildNowPlaying', () => {
   it('一時停止中は表示とボタンの文言が変わる', () => {
     const message = buildNowPlaying(state({ status: 'paused' }));
     assert.equal(message.embeds[0].toJSON().author?.name, '⏸ 一時停止中');
-    const first = message.components[0].toJSON().components[0] as { label?: string };
-    assert.equal(first.label, '再開');
+    const toggle = message.components[0].toJSON().components[1] as { label?: string; custom_id: string };
+    assert.equal(toggle.custom_id, 'vc:a1b2c3:toggle');
+    assert.equal(toggle.label, '再開');
   });
 
-  it('ボタンは2行で、すべてのcustomIdにセッションIDが入る', () => {
+  it('ボタンは4個ずつ2行（再生の操作／キューの操作）で、すべてのcustomIdにセッションIDが入る', () => {
     const message = buildNowPlaying(state());
     assert.equal(message.components.length, 2);
     const ids = message.components.flatMap((row) =>
       row.toJSON().components.map((c) => (c as { custom_id: string }).custom_id)
     );
     assert.deepEqual(ids, [
+      'vc:a1b2c3:previous',
       'vc:a1b2c3:toggle',
       'vc:a1b2c3:skip',
       'vc:a1b2c3:stop',
       'vc:a1b2c3:loop',
       'vc:a1b2c3:shuffle',
+      'vc:a1b2c3:queue',
       'vc:a1b2c3:save',
     ]);
     for (const row of message.components) {
-      assert.ok(row.toJSON().components.length <= 5);
+      assert.equal(row.toJSON().components.length, 4);
     }
+    // すべての操作にボタンがあり、どれも解釈できる
+    assert.deepEqual(new Set(ids.map((id) => parseCustomId(id)?.action)), new Set(BUTTON_ACTIONS));
   });
 
   it('終了時は理由を表示し、ボタンを外す', () => {

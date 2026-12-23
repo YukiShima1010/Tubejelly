@@ -1,10 +1,11 @@
 import type { ChatInputCommandInteraction } from 'discord.js';
 import { runPlay } from '../music/guards.js';
+import { GUILD_ONLY } from '../utils/commandScope.js';
 
 export const data = {
   name: 'play',
   description: 'YouTube / YouTube Musicの曲・プレイリストをVCで再生',
-  contexts: [0], // サーバー内のみ
+  ...GUILD_ONLY,
   options: [
     {
       name: 'query',

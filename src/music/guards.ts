@@ -1,7 +1,8 @@
-import type { ChatInputCommandInteraction, VoiceBasedChannel } from 'discord.js';
+import type { ChatInputCommandInteraction } from 'discord.js';
 import { isRegisteredUser } from '../utils/userConfig.js';
 import { getMusicManager } from './manager.js';
 import type { AddResult, VoiceSession } from './session.js';
+import { voiceChannelOf } from './voice.js';
 
 /**
  * VC系コマンド共通の確認（登録ユーザー・サーバー内・同じVC）
@@ -25,15 +26,21 @@ export async function checkBasics(interaction: ChatInputCommandInteraction): Pro
   return true;
 }
 
-function memberVoiceChannel(interaction: ChatInputCommandInteraction): VoiceBasedChannel | null {
-  const member = interaction.guild?.members.cache.get(interaction.user.id);
-  return member?.voice.channel ?? null;
+export interface SessionRequirement {
+  /**
+   * Botと同じVCにいる必要がある（既定 true）。
+   * false なら同じサーバーにいればよい（/queue・/nowplaying・/save。設計書9章）
+   */
+  sameVoice?: boolean;
 }
 
 /**
- * 再生中のセッションを返す。無い・別のVCにいる場合は返信して null
+ * 再生中のセッションを返す。無い・条件を満たさない場合は返信して null
  */
-export async function requireSession(interaction: ChatInputCommandInteraction): Promise<VoiceSession | null> {
+export async function requireSession(
+  interaction: ChatInputCommandInteraction,
+  requirement: SessionRequirement = {}
+): Promise<VoiceSession | null> {
   if (!(await checkBasics(interaction))) return null;
 
   const session = getMusicManager().getSession();
@@ -41,7 +48,12 @@ export async function requireSession(interaction: ChatInputCommandInteraction): 
     await deny(interaction, 'Botは再生していません。`/play` で曲を追加してください。');
     return null;
   }
-  if (memberVoiceChannel(interaction)?.id !== session.channel.id) {
+  if (interaction.guildId !== session.channel.guild.id) {
+    await deny(interaction, 'Botは別のサーバーで再生中です。');
+    return null;
+  }
+  const sameVoice = requirement.sameVoice ?? true;
+  if (sameVoice && voiceChannelOf(interaction.guild, interaction.user.id)?.id !== session.channel.id) {
     await deny(interaction, 'Botと同じVCに参加している必要があります。');
     return null;
   }
@@ -54,7 +66,7 @@ export async function requireSession(interaction: ChatInputCommandInteraction): 
 export async function runPlay(interaction: ChatInputCommandInteraction, where: 'end' | 'next'): Promise<void> {
   if (!(await checkBasics(interaction))) return;
 
-  const channel = memberVoiceChannel(interaction);
+  const channel = voiceChannelOf(interaction.guild, interaction.user.id);
   if (!channel) {
     await deny(interaction, '先にVCへ参加してください。');
     return;
@@ -81,7 +93,7 @@ export async function runPlay(interaction: ChatInputCommandInteraction, where: '
   }
 
   const result = await session.addInput(query, interaction.user.id, where, shuffle);
-  await interaction.editReply(describeAddResult(result, where));
+  await interaction.editReply({ content: describeAddResult(result, where), allowedMentions: { parse: [] } });
 }
 
 export function describeAddResult(result: AddResult, where: 'end' | 'next'): string {

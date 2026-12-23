@@ -45,6 +45,9 @@ export interface QueueOptions {
 /** 連続失敗で停止する回数の上限 */
 export const MAX_CONSECUTIVE_FAILURES = 3;
 
+/** 「前へ」で前の曲ではなく今の曲の最初に戻る再生位置（秒） */
+export const RESTART_THRESHOLD_SEC = 5;
+
 /**
  * items[start..] を偏りなく並べ替える（Fisher-Yates）
  */
@@ -182,6 +185,21 @@ export class MusicQueue {
    */
   markStarted(): void {
     this.consecutiveFailures = 0;
+  }
+
+  /**
+   * 「前へ」で再生する位置（0始まり。設計 D-08）。キューが空なら null
+   * - 最後まで再生して終了した後: 最後の曲
+   * - 再生位置が RESTART_THRESHOLD_SEC 以上: 今の曲を最初から
+   * - それ以外: 前の曲。先頭の曲なら、loop=queue のときは末尾の曲、そうでなければ今の曲を最初から
+   */
+  previousIndex(positionSec: number): number | null {
+    if (this.tracks.length === 0) return null;
+    if (this.cursor >= this.tracks.length) return this.tracks.length - 1;
+    if (this.cursor < 0) return 0;
+    if (positionSec >= RESTART_THRESHOLD_SEC) return this.cursor;
+    if (this.cursor > 0) return this.cursor - 1;
+    return this.loop === 'queue' ? this.tracks.length - 1 : this.cursor;
   }
 
   /**

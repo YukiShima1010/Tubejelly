@@ -6,6 +6,7 @@ import type { MusicQueue, Track } from './queue.js';
  */
 
 const MAX_LINES = 11;
+export const QUEUE_PAGE_SIZE = 10;
 const MAX_LENGTH = 1900;
 
 function label(track: Track): string {
@@ -20,8 +21,24 @@ function line(queue: MusicQueue, index: number): string {
   return `${marker} **${index + 1}.** ${label(track)} \`${duration}\``;
 }
 
-export function formatQueue(queue: MusicQueue): string {
+function footer(queue: MusicQueue): string {
+  const remaining = queue.tracks
+    .slice(Math.max(queue.cursor, 0))
+    .reduce((sum, track) => sum + track.duration, 0);
+  return `🔁 ループ: ${LOOP_LABELS[queue.loop]} ／ 全 ${queue.size} 曲 ／ 残り約 ${formatClock(remaining)}`;
+}
+
+function fit(text: string): string {
+  return text.length > MAX_LENGTH ? `${text.slice(0, MAX_LENGTH - 1)}…` : text;
+}
+
+/**
+ * キューの表示
+ * @param page 指定すると通し番号の10件ごとのページを表示する。省略時は再生中の曲の周り
+ */
+export function formatQueue(queue: MusicQueue, page?: number): string {
   if (queue.size === 0) return '📭 キューは空です。';
+  if (page !== undefined) return formatQueuePage(queue, page);
 
   // 再生中の曲の1つ前から表示する（再生済みの全件は表示しない）
   const from = Math.max(Math.min(queue.cursor, queue.size - 1) - 1, 0);
@@ -30,13 +47,23 @@ export function formatQueue(queue: MusicQueue): string {
   const lines: string[] = [];
   if (from > 0) lines.push(`…（前に ${from} 曲）`);
   for (let i = from; i < to; i++) lines.push(line(queue, i));
-  if (to < queue.size) lines.push(`…（残り ${queue.size - to} 曲）`);
+  if (to < queue.size) {
+    const nextPage = Math.floor(to / QUEUE_PAGE_SIZE) + 1;
+    lines.push(`…（残り ${queue.size - to} 曲。\`/queue page:${nextPage}\` で続きを表示）`);
+  }
+  lines.push('', footer(queue));
+  return fit(lines.join('\n'));
+}
 
-  const remaining = queue.tracks
-    .slice(Math.max(queue.cursor, 0))
-    .reduce((sum, track) => sum + track.duration, 0);
-  lines.push('', `🔁 ループ: ${LOOP_LABELS[queue.loop]} ／ 全 ${queue.size} 曲 ／ 残り約 ${formatClock(remaining)}`);
+function formatQueuePage(queue: MusicQueue, page: number): string {
+  const totalPages = Math.max(1, Math.ceil(queue.size / QUEUE_PAGE_SIZE));
+  const safePage = Math.min(Math.max(Number.isFinite(page) ? Math.floor(page) : 1, 1), totalPages);
+  const from = (safePage - 1) * QUEUE_PAGE_SIZE;
+  const to = Math.min(from + QUEUE_PAGE_SIZE, queue.size);
 
-  const text = lines.join('\n');
-  return text.length > MAX_LENGTH ? `${text.slice(0, MAX_LENGTH - 1)}…` : text;
+  const lines = [`📜 キュー ページ ${safePage}/${totalPages}`, ''];
+  for (let i = from; i < to; i++) lines.push(line(queue, i));
+  lines.push('', footer(queue));
+  if (safePage < totalPages) lines.push(`次のページ: \`/queue page:${safePage + 1}\``);
+  return fit(lines.join('\n'));
 }

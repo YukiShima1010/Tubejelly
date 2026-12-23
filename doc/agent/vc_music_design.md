@@ -11,6 +11,7 @@
 | --- | --- |
 | 2026-12-22 | 初版（壁打ちの結果） |
 | 2026-12-22 | 設計レビュー（[vc_music_review_result.md](vc_music_review_result.md)）の指摘 R1〜R3・M1〜M8・L1〜L13 を反映 |
+| 2026-12-23 | 全体セルフレビューを反映。`/previous` と ⏮・📜 ボタンを追加（S-05 / D-07 / D-08）、コマンドの表示先を contexts で分離（S-03）。 |
 
 ---
 
@@ -495,6 +496,7 @@ type AdvanceReason = 'finished' | 'skipped' | 'failed' | 'removed' | 'jumped' | 
 | `/play` | `query`（必須: URL or 検索語）、`shuffle`（任意: bool） | キューへ追加、必要なら再生開始・VC参加 | 実行者がVCにいること（下記） |
 | `/playnext` | `query`（必須） | 次に再生する位置へ追加 | 〇 |
 | `/skip` | — | 次の曲へ | 〇 |
+| `/previous` | — | 前の曲へ。再生から5秒以上なら今の曲を最初から、キュー終了後なら最後の曲（D-08） | 〇 |
 | `/pause` | — | 一時停止 | 〇 |
 | `/resume` | — | 再開 | 〇 |
 | `/stop` | — | 再生停止＋キュー全消去（VCには残る） | 〇 |
@@ -544,7 +546,8 @@ type AdvanceReason = 'finished' | 'skipped' | 'failed' | 'removed' | 'jumped' | 
 │ 次: 次の曲名                                  │
 │ リクエスト: @ユーザー      キュー 3 / 12        │
 └──────────────────────────────────────────┘
- [⏯] [⏭] [⏹] [🔁] [🔀] [💾]
+ [⏮] [⏯] [⏭] [⏹]
+ [🔁] [🔀] [📜] [💾]
 ```
 
 - 一時停止中は「⏸ 一時停止中」
@@ -557,16 +560,19 @@ type AdvanceReason = 'finished' | 'skipped' | 'failed' | 'removed' | 'jumped' | 
 
 | ボタン | 操作 | 動作 |
 | --- | --- | --- |
+| ⏮ | `previous` | `/previous` と同じ |
 | ⏯ | `toggle` | 一時停止／再開 |
 | ⏭ | `skip` | スキップ |
 | ⏹ | `stop` | 停止（キュー全消去） |
 | 🔁 | `loop` | ループを `off → queue → track → off` の順に切り替え |
 | 🔀 | `shuffle` | シャッフル |
+| 📜 | `queue` | キュー（`/queue` と同じ表示）を押した人にだけ返す（ephemeral） |
 | 💾 | `save` | `/save` と同じ |
 
 - 既存の `interactionCreate` のボタン処理（`artists_all:` のみ処理）に、`vc:` で始まるものを `music` モジュールへ振り分ける処理を追加する
 - セッションIDが現在のセッションと一致しない（古いメッセージのボタン）場合は、`ephemeral` で「この操作は終了しました」と返す
-- ボタンの操作権限はコマンドと同じ（登録ユーザーで、`save` 以外はBotと同じVCにいる）。権限がなければ `ephemeral` で拒否を返す
+- ボタンの操作権限はコマンドと同じ（登録ユーザーで、`queue`・`save` 以外はBotと同じVCにいる）。権限がなければ `ephemeral` で拒否を返す
+- リアクションでの操作は採用しない（D-07。インテントと Manage Messages 権限が要り、押した人だけへの返答ができない）
 
 ### 10.3 更新方針
 

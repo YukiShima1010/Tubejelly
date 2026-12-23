@@ -1,10 +1,11 @@
 import type { ChatInputCommandInteraction } from 'discord.js';
 import { requireSession } from '../music/guards.js';
+import { GUILD_ONLY } from '../utils/commandScope.js';
 
 export const data = {
   name: 'jump',
   description: 'キューの指定した番号の曲へ移動して再生',
-  contexts: [0], // サーバー内のみ
+  ...GUILD_ONLY,
   options: [
     {
       name: 'position',

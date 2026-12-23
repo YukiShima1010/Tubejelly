@@ -17,7 +17,8 @@ import {
 } from '../utils/download.js';
 import { formatFileSize, getAllMusicFiles, getMusicFileByIndex } from '../utils/fileManager.js';
 import { getLineUserMusicPath, getLineUserVideoPath } from '../utils/userConfig.js';
-import { organizeFile, setMetadataAndOrganize, updateMetadata } from '../utils/metadata.js';
+import { setMetadataAndOrganize } from '../utils/metadata.js';
+import { countArtists, formatMusicPage, renameArtist, titleFromFilename } from '../utils/library.js';
 import { PayloadTooLargeError, readRawBody, type RouteHandler } from '../http/server.js';
 import type { ExtensionService } from '../extension/service.js';
 
@@ -411,30 +412,10 @@ async function handleLineList(
     return;
   }
 
-  const itemsPerPage = 10;
-  const totalPages = Math.max(1, Math.ceil(files.length / itemsPerPage));
-  const safePage = Math.max(1, Math.min(totalPages, Math.floor(page)));
-  const startIndex = (safePage - 1) * itemsPerPage;
-  const endIndex = Math.min(startIndex + itemsPerPage, files.length);
-
-  let message = `📚 音楽ライブラリ (${files.length}曲)\nページ ${safePage}/${totalPages}\n\n`;
-  for (let i = startIndex; i < endIndex; i++) {
-    const file = files[i];
-    message += `${file.index}. ${file.filename}\n`;
-    const metadata = [];
-    if (file.title) metadata.push(`🎵 ${file.title}`);
-    if (file.artist) metadata.push(`👤 ${file.artist}`);
-    if (file.album) metadata.push(`💿 ${file.album}`);
-    if (metadata.length > 0) {
-      message += `   ${metadata.join(' | ')}\n`;
-    }
-    message += `   💾 ${formatFileSize(file.size)}\n\n`;
-  }
-
-  if (safePage < totalPages) {
-    message += `次のページ: list page=${safePage + 1}`;
-  }
-
+  const message = formatMusicPage(files, page, {
+    markdown: false,
+    nextHint: (next) => `list page=${next}`,
+  });
   await messenger.pushText(userId, message);
 }
 
@@ -510,7 +491,7 @@ async function handleLineEdit(
   }
 
   const metadata = {
-    title: newTitle || file.title || file.filename.replace('.mp3', ''),
+    title: newTitle || file.title || titleFromFilename(file.filename),
     artist: newArtist || file.artist || 'Unknown Artist',
     album: newAlbum || file.album,
   };
@@ -543,13 +524,7 @@ async function handleLineArtists(
       return;
     }
 
-    const artistMap = new Map<string, number>();
-    for (const file of files) {
-      const artist = file.artist || 'Unknown Artist';
-      artistMap.set(artist, (artistMap.get(artist) || 0) + 1);
-    }
-
-    const sorted = Array.from(artistMap.entries()).sort((a, b) => b[1] - a[1]);
+    const sorted = countArtists(files);
     let message = `🎤 アーティスト一覧 (${sorted.length}件)\n\n`;
     for (let i = 0; i < Math.min(sorted.length, 30); i++) {
       const [artist, count] = sorted[i];
@@ -581,50 +556,15 @@ async function handleLineArtists(
     return;
   }
 
-  const files = await getAllMusicFiles(musicPath);
-  const targetFiles = files.filter(
-    (file) => file.artist === oldName || (!file.artist && oldName === 'Unknown Artist')
-  );
-
-  if (targetFiles.length === 0) {
+  const result = await renameArtist(musicPath, oldName, newName);
+  if (result.targets === 0) {
     await messenger.pushText(userId, `❌ アーティスト「${oldName}」の曲が見つかりません。`);
     return;
   }
 
-  let successCount = 0;
-  let failCount = 0;
-
-  for (const file of targetFiles) {
-    try {
-      const metadata = {
-        title: file.title || file.filename.replace('.mp3', ''),
-        artist: newName,
-        album: file.album,
-      };
-
-      const updateSuccess = await updateMetadata(file.path, metadata);
-      if (!updateSuccess) {
-        failCount++;
-        continue;
-      }
-
-      if (file.album && file.title) {
-        try {
-          await organizeFile(file.path, newName, file.album, file.title, musicPath);
-        } catch {
-          // ファイル移動失敗はメタデータ更新成功扱い
-        }
-      }
-
-      successCount++;
-    } catch {
-      failCount++;
-    }
-  }
-
   await messenger.pushText(
     userId,
-    `✅ アーティスト名変更完了\n${oldName} → ${newName}\n成功: ${successCount}件\n失敗: ${failCount}件`
+    `✅ アーティスト名変更完了\n${oldName} → ${newName}\n成功: ${result.success}件\n失敗: ${result.failed}件`
   );
 }
 

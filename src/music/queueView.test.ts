@@ -53,4 +53,31 @@ describe('formatQueue', () => {
     const text = formatQueue(queueOf(3, 3));
     assert.match(text, /全 3 曲/);
   });
+
+  it('続きがあるときは /queue page の案内を出す', () => {
+    // cursor=50 → 50〜60番目（0始まり49〜59）を表示。続きは61番目＝7ページ目
+    assert.match(formatQueue(queueOf(100, 50)), /`\/queue page:7`/);
+  });
+});
+
+describe('formatQueue（ページ指定）', () => {
+  it('通し番号で10件ずつ表示し、ページ数と次の案内を出す', () => {
+    const text = formatQueue(queueOf(25, 0), 2);
+    assert.match(text, /ページ 2\/3/);
+    assert.match(text, /\*\*11\.\*\* 曲11/);
+    assert.match(text, /\*\*20\.\*\* 曲20/);
+    assert.equal(text.includes('**21.**'), false);
+    assert.match(text, /`\/queue page:3`/);
+  });
+
+  it('範囲外のページは最後のページに収める', () => {
+    const text = formatQueue(queueOf(25, 0), 99);
+    assert.match(text, /ページ 3\/3/);
+    assert.match(text, /\*\*25\.\*\*/);
+    assert.equal(text.includes('次のページ'), false);
+  });
+
+  it('0以下のページは1ページ目', () => {
+    assert.match(formatQueue(queueOf(5, 0), 0), /ページ 1\/1/);
+  });
 });

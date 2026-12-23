@@ -10,10 +10,12 @@ import { countHumans, decideEmptyLeave } from './autoLeave.js';
 import { MusicCache } from './cache.js';
 import { getMusicConfig } from './config.js';
 import { abortActiveDownloads } from './fetcher.js';
-import { nextLoopMode, parseCustomId } from './nowPlaying.js';
+import { nextLoopMode, parseCustomId, SAME_GUILD_ACTIONS } from './nowPlaying.js';
+import { formatQueue } from './queueView.js';
 import { saveTrack } from './save.js';
 import { VoiceSession } from './session.js';
 import { SourceOpener } from './source.js';
+import { voiceChannelOf } from './voice.js';
 
 /**
  * VC音楽再生の全体管理（セッションは1つだけ。設計書 5章）
@@ -88,8 +90,13 @@ export class MusicManager {
 
     const existing = this.getSession();
     if (existing) {
-      existing.setTextChannel(textChannel);
-      return this.checkChannel(existing, channel);
+      if (existing.channel.id !== channel.id && existing.isIdle) {
+        // 別のVCで待機しているだけなら、実行者のVCへ移る（設計書9章）
+        await existing.destroy(undefined, { silent: true });
+      } else {
+        existing.setTextChannel(textChannel);
+        return this.checkChannel(existing, channel);
+      }
     }
 
     const session = new VoiceSession(channel, textChannel, {
@@ -149,20 +156,35 @@ export class MusicManager {
     const deny = (content: string) => interaction.reply({ content, ephemeral: true });
     const session = this.getSession();
     if (!session || session.id !== parsed.sessionId) {
-      await deny('❌ このボタンは古いため使えません。');
+      await deny('❌ この操作は終了しました。');
       return;
     }
     if (!(await isRegisteredUser(interaction.user.id))) {
       await deny('❌ このBotを使用する権限がありません。');
       return;
     }
-    const member = interaction.guild?.members.cache.get(interaction.user.id);
-    if (member?.voice.channelId !== session.channel.id) {
+    // 表示と保存は同じサーバーにいればよい。再生を変える操作は同じVCにいる人だけ
+    const sameVoiceRequired = !SAME_GUILD_ACTIONS.includes(parsed.action);
+    if (
+      sameVoiceRequired &&
+      voiceChannelOf(interaction.guild, interaction.user.id)?.id !== session.channel.id
+    ) {
       await deny('❌ Botと同じVCに参加している必要があります。');
       return;
     }
 
     switch (parsed.action) {
+      case 'previous':
+        await interaction.deferUpdate();
+        await session.previous();
+        return;
+      case 'queue':
+        await interaction.reply({
+          content: formatQueue(session.queue),
+          ephemeral: true,
+          allowedMentions: { parse: [] },
+        });
+        return;
       case 'toggle':
         if (session.isPaused) session.resume();
         else session.pause();

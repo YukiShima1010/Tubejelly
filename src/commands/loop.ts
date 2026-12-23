@@ -2,11 +2,12 @@ import type { ChatInputCommandInteraction } from 'discord.js';
 import { requireSession } from '../music/guards.js';
 import { LOOP_LABELS } from '../music/nowPlaying.js';
 import type { LoopMode } from '../music/queue.js';
+import { GUILD_ONLY } from '../utils/commandScope.js';
 
 export const data = {
   name: 'loop',
   description: 'ループの設定を変更',
-  contexts: [0], // サーバー内のみ
+  ...GUILD_ONLY,
   options: [
     {
       name: 'mode',

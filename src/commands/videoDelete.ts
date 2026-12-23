@@ -1,29 +1,28 @@
 import type { ChatInputCommandInteraction } from 'discord.js';
 import { getVideoFileByIndex } from '../utils/fileManager.js';
-import { getUserVideoPath } from '../utils/userConfig.js';
+import { requireLibraryPath } from '../utils/libraryAccess.js';
 import { promises as fs } from 'fs';
 import chalk from 'chalk';
+import { DM_ONLY } from '../utils/commandScope.js';
 
 export const data = {
   name: 'video_delete',
   description: 'MusicVideoを削除',
-  dm_permission: true,
+  ...DM_ONLY,
   options: [
     {
       name: 'index',
       type: 4,
       description: '削除する動画の番号（/video_listで確認）',
       required: true,
+      min_value: 1,
     },
   ],
 };
 
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
-  const videoPath = await getUserVideoPath(interaction.user.id);
-  if (!videoPath) {
-    await interaction.reply({ content: '❌ MusicVideoの保存先が未設定です。', ephemeral: true });
-    return;
-  }
+  const videoPath = await requireLibraryPath(interaction, 'video');
+  if (!videoPath) return;
 
   const index = interaction.options.getInteger('index', true);
   await interaction.deferReply();

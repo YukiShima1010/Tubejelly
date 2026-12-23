@@ -20,7 +20,7 @@ pnpm package:extension # 拡張機能を release/tubejelly-extension-<version>.z
 ## 構成
 
 - `src/index.ts` — Discordクライアント起動、URL貼り付けダウンロード、HTTPサーバー起動
-- `src/commands/*.ts` — Discordスラッシュコマンド（`data` と `execute` をexportすると自動ロード）
+- `src/commands/*.ts` — Discordスラッシュコマンド（`data` と `execute` をexportすると自動ロード）。表示先は `src/utils/commandScope.ts` の `DM_ONLY`（ライブラリ系）/ `GUILD_ONLY`（VC系）/ `EVERYWHERE`（help）を `data` に展開して必ず指定する（`commands.test.ts` が検査）
 - `src/line/webhook.ts` — LINE Webhookのルートハンドラー
 - `src/http/server.ts` — LINEと拡張機能APIが共用するHTTPサーバー（ポートは `LINE_WEBHOOK_PORT`）
 - `src/extension/` — Chrome拡張機能用API（連携コード・トークン・ジョブキュー）
@@ -33,6 +33,8 @@ pnpm package:extension # 拡張機能を release/tubejelly-extension-<version>.z
 ## 規約
 
 - コメント・ログ・ユーザー向けメッセージは日本語。
+- VC再生と同じNodeプロセスで動くため、同期のファイルI/O（`readFileSync`、node-id3 にパスを渡す read/update など）を使わない。イベントループが止まると音が途切れる。
+- スラッシュコマンドからのダウンロード進捗は `src/utils/interactionProgress.ts` を使う（トークンは15分で失効する）。
 - ESM（`"type": "module"`）。相対importは `.js` 拡張子付きで書く。
 - VC再生のキャッシュは名前付きボリューム `tubejelly-cache`（`/app/cache`）。Discordの `GuildVoiceStates` インテントが必要。
 - ユーザーごとの保存先は必ず `users.json` から解決し、未登録ユーザーは処理しない。

@@ -119,6 +119,21 @@ export class PlaybackEngine {
     });
   }
 
+  /**
+   * 前の曲へ（または今の曲を最初から。D-08）。キューの終了後なら最後の曲を再生する
+   * @param positionSec 今の曲の再生位置（秒）
+   */
+  previous(positionSec: number): Promise<Track | null> {
+    return this.run(() => {
+      const index = this.queue.previousIndex(positionSec);
+      if (index === null) return null;
+      const target = this.queue.jump(index + 1);
+      if (!target) return null;
+      this.interrupt('jumped');
+      return target;
+    });
+  }
+
   remove(position: number): Promise<Track | null> {
     return this.run(() => {
       const removed = this.queue.remove(position);

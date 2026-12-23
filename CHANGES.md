@@ -10,11 +10,32 @@
 - VCの全員退出・無操作での自動退出
 - 環境変数 `VC_CACHE_DIR` `VC_CACHE_MAX_GB` `VC_CACHE_TTL_DAYS` `VC_CLEANUP_INTERVAL_HOURS` `VC_MAX_DURATION_MIN` `VC_QUEUE_MAX` `VC_PLAYLIST_MAX` `VC_IDLE_LEAVE_SECONDS` `VC_EMPTY_LEAVE_GRACE_SECONDS`
 - `docker-compose.yml` に `init: true` を追加。停止シグナル（SIGTERM）で再生とダウンロードを止めてから終了
+- `/previous`（前の曲へ。再生から5秒以上なら最初から）と、Now Playing の ⏮ 前へ・📜 キュー（押した人にだけ表示）ボタン
+- `/queue` `/list` `/video_list` に `page` オプション
+- 環境変数 `DISCORD_GUILD_URL_DOWNLOAD`（`false` でサーバーに貼られたURLの保存を止める。既定 `true`）
 
 ### Changed
 
 - Discordのインテントに `GuildVoiceStates` を追加。Botの招待時は `Embed Links` `Connect` `Speak` の権限が必要
-- `/help` にVC再生のコマンドを追加
+- コマンドの表示先を分離。ライブラリ系（`/add` `/add_list` `/video` `/video_list` `/video_delete` `/list` `/edit` `/delete` `/artists` `/link`）は**BotとのDMのみ**、VC再生系は**サーバーのみ**、`/help` は両方（場所に合わせた内容。サーバーでは本人にだけ表示）。非推奨の `dm_permission` をやめ `contexts` / `integration_types` で指定
+- `/queue` `/nowplaying` `/save` と 📜・💾 ボタンは、Botと同じサーバーにいれば使えるようにした（再生を変える操作は従来どおり同じVCが必要）
+- Botが別のVCで待機しているだけなら、`/play` を実行した人のVCへ移動する
+- 古い Now Playing のボタンの返答を「この操作は終了しました」に統一
+- ライブラリのタグ読み取りを `music-metadata`（非同期・タグ部分のみ）に、書き込みを非同期の読み書き＋一時ファイル経由に変更。`/list` などの実行中にイベントループが止まり、VC再生が途切れる問題を解消
+- 開発時（`pnpm dev`）にコマンドが読み込まれなかった問題を修正（`.ts` と Windows のパスに対応）
+
+### Fixed
+
+- `/add_list` などが15分を超えると、インタラクションのトークン失効で以降の曲がすべて失敗していた。進捗はチャンネルへ直接送るようにした
+- `/add` の進捗が別のメッセージを編集し、「ダウンロード開始...」が更新されずに残っていた
+- `/list` が常に1ページ目しか表示できなかった
+- サーバーで未登録ユーザーがURL（YouTube以外も含む）を貼ると「保存先が未設定」と返信していた
+- `/stop` や連続失敗で止まったとき、Now Playing が更新されずボタンが残っていた
+- Now Playing を手動で削除すると表示が消えたままになっていた（送り直す）
+- アーティスト名の一括変更などで、指定していないコメントのタグを空で上書きしていた
+- フォルダ名に `.mp3` を含むと、MP3の保存先のパスが壊れていた
+- コマンドのエラー時の返信が失敗すると未処理の Promise 拒否になっていた
+- テスト: Node 22 のテストランナーで `api.test.ts` がまれにファイルごと失敗していた（テスト中のログを抑止）
 
 ## [3.1.2] - 2026-12-19
 
