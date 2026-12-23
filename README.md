@@ -19,7 +19,7 @@ _簡単に音楽をJellyfinのライブラリに追加_
 
 </div>
 
-TubeJellyは、YouTube上に投稿されている音楽及びMusicVideoをDiscordまたはLINEで送信するだけで、Jellyfinのライブラリへ保存することのできるBot及びその機能を提供するシステムです。Chrome拡張機能を使えば、開いているYouTube動画をボタン1つで保存できます。
+TubeJellyは、YouTube上に投稿されている音楽及びMusicVideoをDiscordまたはLINEで送信するだけで、Jellyfinのライブラリへ保存することのできるBot及びその機能を提供するシステムです。Chrome拡張機能を使えば、開いているYouTube動画をボタン1つで保存できます。Discordのボイスチャンネルで YouTube / YouTube Music を再生することもできます。
 
 なお、初期OSS公開バージョンは`3.0.0`です。
 
@@ -37,6 +37,7 @@ TubeJellyは、YouTube上に投稿されている音楽及びMusicVideoをDiscor
 - 複数ユーザーに対応（ユーザーごとに保存先と利用権限を分離）
 - DiscordとLINEの両方を同時に利用可能
 - Chrome拡張機能から、開いているYouTube動画をボタン1つで保存（Discord/LINEでコードを送るだけで連携）
+- DiscordのボイスチャンネルでYouTube / YouTube Musicの曲・プレイリスト・検索語を再生（キュー・ループ・シャッフル、ボタン操作）
 - Docker Composeでの運用が可能
 
 ---
@@ -52,7 +53,7 @@ TubeJellyは、YouTube上に投稿されている音楽及びMusicVideoをDiscor
 | arm64 の Linux（Raspberry Pi など） | Dockerfileは arm64 向け（x86_64 は[トラブルシューティング](./doc/TROUBLESHOOTING.md#ビルドに失敗するexec-format-error-など)参照） |
 | Docker Engine + Docker Compose v2 | `docker compose version` が動くこと。yt-dlp・ffmpeg・Node.js はイメージに含まれます |
 | Jellyfin | 音楽・MusicVideo用のライブラリディレクトリ |
-| Discord Bot | **必須**。MESSAGE CONTENT INTENT をオン |
+| Discord Bot | **必須**。MESSAGE CONTENT INTENT をオン。VC再生を使う場合は `Embed Links` `Connect` `Speak` の権限も付けて招待 |
 | LINE Messaging API チャネル | 任意 |
 | Cloudflare Tunnel | LINE・Chrome拡張機能を使う場合 |
 
@@ -150,7 +151,7 @@ tubejelly/
 └─ src/
   ├─ index.ts                   # Discord Bot・HTTPサーバー（LINE/拡張機能API）の起動、イベント登録
   ├─ types.ts                   # ダウンロードやユーザー設定で共有する型定義
-  ├─ commands/                  # Discordのスラッシュコマンド
+  ├─ commands/                  # Discordのスラッシュコマンド（ライブラリ操作はDM、VC再生はサーバー）
   │  ├─ add.ts                  # YouTube動画を音楽として追加
   │  ├─ addList.ts              # YouTubeプレイリストを一括追加
   │  ├─ artists.ts              # アーティスト別の音楽一覧を表示
@@ -161,13 +162,15 @@ tubejelly/
   │  ├─ list.ts                 # 音楽ファイルの一覧を表示
   │  ├─ video.ts                # YouTube動画をMusicVideoとして追加
   │  ├─ videoDelete.ts          # MusicVideoファイルを削除
-  │  └─ videoList.ts            # MusicVideoの一覧を表示
+  │  ├─ videoList.ts            # MusicVideoの一覧を表示
+  │  └─ play.ts ほか            # VC再生（play / skip / queue / save など）
   ├─ config/
   │  ├─ users.json.sample       # ユーザー設定のサンプル（users.json としてコピーして使う）
   │  └─ users.json              # ユーザー設定（Git管理外。イメージに含まれる）
   ├─ extension/                # Chrome拡張機能API（連携コード・トークン・ジョブキュー）
   ├─ http/
   │  └─ server.ts               # LINE Webhookと拡張機能APIの共用HTTPサーバー
+  ├─ music/                    # VC音楽再生（キュー・キャッシュ・再生エンジン・セッション）
   ├─ line/
   │  └─ webhook.ts              # LINE Messaging APIのWebhook処理
   └─ utils/                     # ダウンロード・ファイル操作の共通処理
