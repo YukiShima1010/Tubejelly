@@ -24,8 +24,9 @@ import {
   toCacheMeta,
   type YtInfo,
 } from './fetcher.js';
-import { buildNowPlaying } from './nowPlaying.js';
+import { buildNowPlaying, formatClock } from './nowPlaying.js';
 import { MusicQueue, shuffleInPlace, type LoopMode, type Track } from './queue.js';
+import type { QueueState } from './queueState.js';
 import { classifyInput, isValidVideoId } from './resolver.js';
 import { createSourceFactory, type ActiveSource, type SourceOpener } from './source.js';
 
@@ -45,6 +46,8 @@ export interface SessionDeps {
   runHeavy<T>(task: () => Promise<T>): Promise<T>;
   /** セッションが終了した */
   onDestroyed(session: VoiceSession): void;
+  /** キューや再生位置が変わった（再起動後の復元のために保存する） */
+  onStateChanged(session: VoiceSession): void;
 }
 
 export type AddResult =
@@ -87,6 +90,14 @@ function trackFromInfo(info: YtInfo, requestedBy: string, query: string): Track 
   };
 }
 
+/**
+ * 自動再生の次の曲。キューに残っている曲（再生済みを含む）と、再生できない動画は選ばない
+ */
+export function pickRelated(entries: YtInfo[], played: Track[], maxDurationSec: number): YtInfo | undefined {
+  const used = new Set(played.map((track) => track.videoId));
+  return entries.find((entry) => !used.has(entry.id) && !checkRejection(entry, maxDurationSec));
+}
+
 export class VoiceSession {
   readonly id = randomBytes(3).toString('hex');
   readonly queue: MusicQueue;
@@ -98,9 +109,14 @@ export class VoiceSession {
   private nowPlaying: Message | undefined;
   /** Now Playing に表示している曲（終了表示に使う。/stop でキューが空になっても残す） */
   private shownTrack: Track | undefined;
+  /** 今の曲の再生を始めた位置（秒。/seek と復元） */
+  private startSec = 0;
   private paused = false;
   private fromCache = false;
   private currentCompleted = false;
+  private autoplay = false;
+  /** 再生が始まったら一時停止する曲のID（一時停止中に再起動した場合の復元） */
+  private pauseOnStart: string | undefined;
   private destroyed = false;
 
   private progressTimer: NodeJS.Timeout | undefined;
@@ -159,7 +175,7 @@ export class VoiceSession {
 
   /** 今の曲の再生位置（秒） */
   get positionSec(): number {
-    return Math.floor((this.resource?.playbackDuration ?? 0) / 1000);
+    return this.startSec + Math.floor((this.resource?.playbackDuration ?? 0) / 1000);
   }
 
   /** 現在・次に再生する動画ID（キャッシュの掃除から守る） */
@@ -196,7 +212,10 @@ export class VoiceSession {
       throw new Error('VCへの接続に失敗しました（権限と、BotがVCに入れる状態か確認してください）');
     }
     connection.subscribe(this.player);
-    this.progressTimer = setInterval(() => this.scheduleRefresh(), PROGRESS_UPDATE_MS);
+    this.progressTimer = setInterval(() => {
+      this.scheduleRefresh();
+      this.deps.onStateChanged(this);
+    }, PROGRESS_UPDATE_MS);
     this.progressTimer.unref();
     this.armIdleTimer();
   }
@@ -309,6 +328,7 @@ export class VoiceSession {
     if (ok) {
       this.paused = true;
       this.scheduleRefresh();
+      this.deps.onStateChanged(this);
     }
     return ok;
   }
@@ -319,6 +339,7 @@ export class VoiceSession {
     if (ok) {
       this.paused = false;
       this.scheduleRefresh();
+      this.deps.onStateChanged(this);
     }
     return ok;
   }
@@ -330,6 +351,62 @@ export class VoiceSession {
 
   async setLoop(mode: LoopMode): Promise<void> {
     await this.engine.setLoop(mode);
+  }
+
+  /**
+   * 再生中の曲の指定位置へ移動する（一時停止中なら再開する）
+   * @returns 移動できない理由。成功なら null
+   */
+  async seek(seconds: number): Promise<string | null> {
+    const track = this.queue.current;
+    if (!track || !this.engine.source) return '再生中の曲がありません。';
+    if (!this.currentCompleted) {
+      return 'この曲はまだダウンロード中です。少し待ってからやり直してください。';
+    }
+    if (track.duration > 0 && seconds >= track.duration) {
+      return `曲の長さ（${formatClock(track.duration)}）より前の位置を指定してください。`;
+    }
+    return (await this.engine.seek(seconds)) ? null : '再生中の曲がありません。';
+  }
+
+  setAutoplay(enabled: boolean): void {
+    this.autoplay = enabled;
+    this.onQueueChanged();
+  }
+
+  // --- 再起動後の復元 -----------------------------------------------------------
+
+  /** 保存する状態。再生していなければ null */
+  toState(): QueueState | null {
+    const current = this.queue.current;
+    if (this.destroyed || !this.engine.isActive || current?.status !== 'ready') return null;
+    const tracks = this.queue.tracks.filter((track) => track.status === 'ready');
+    return {
+      savedAt: Date.now(),
+      guildId: this.channel.guild.id,
+      voiceChannelId: this.channel.id,
+      textChannelId: this.textChannel.id,
+      loop: this.queue.loop,
+      autoplay: this.autoplay,
+      paused: this.paused,
+      cursor: tracks.indexOf(current),
+      // 読み込み中は、前の曲の位置が残っている
+      positionSec: this.engine.source ? this.positionSec : 0,
+      tracks,
+    };
+  }
+
+  /** 保存した状態から再生を続ける。すでに曲が追加されていれば何もしない */
+  async restore(state: QueueState): Promise<boolean> {
+    const { id, duration } = state.tracks[state.cursor];
+    const startSec = duration > 0 && state.positionSec >= duration ? 0 : state.positionSec;
+    // 読み込みが先に終わっても間に合うよう、再生を始める前に入れておく
+    this.pauseOnStart = state.paused ? id : undefined;
+    if (!(await this.engine.restore(state.tracks, state.cursor, startSec))) return false;
+    this.autoplay = state.autoplay;
+    await this.setLoop(state.loop);
+    await this.notify(`🔄 再起動前の続きから再生します（${this.queue.size}曲）`);
+    return true;
   }
 
   /**
@@ -416,12 +493,25 @@ export class VoiceSession {
 
   // --- エンジンからのフック ----------------------------------------------------
 
-  private startPlayback(source: ActiveSource, _track: Track): void {
+  private startPlayback(source: ActiveSource, track: Track): void {
     this.paused = false;
     this.currentCompleted = source.fromCache;
     this.fromCache = source.fromCache;
-    this.resource = createAudioResource(source.stream, { inputType: StreamType.OggOpus });
-    this.player.play(this.resource);
+    this.startSec = source.startSec;
+    const resource = createAudioResource(source.stream, { inputType: StreamType.OggOpus });
+    this.resource = resource;
+    this.player.play(resource);
+    const pauseNow = this.pauseOnStart === track.id;
+    this.pauseOnStart = undefined;
+    if (pauseNow) {
+      // 一時停止は、音声が流れ始めてからでないと効かない
+      void entersState(this.player, AudioPlayerStatus.Playing, READY_TIMEOUT_MS).then(
+        () => {
+          if (this.resource === resource) this.pause();
+        },
+        () => {}
+      );
+    }
     void source.completion.then(() => {
       if (this.engine.source === source) {
         this.currentCompleted = true;
@@ -448,6 +538,7 @@ export class VoiceSession {
   private onEnded(info: { halted: boolean; stopped: boolean }): void {
     this.paused = false;
     this.resource = undefined;
+    this.startSec = 0;
     const message = this.nowPlaying;
     this.nowPlaying = undefined;
     const shown = this.shownTrack;
@@ -459,11 +550,40 @@ export class VoiceSession {
       void this.notify('⛔ 続けて再生に失敗したため、再生を停止しました。');
     }
     this.armIdleTimer();
+    if (this.autoplay && !info.halted && !info.stopped) void this.continueAutoplay();
   }
 
   private onQueueChanged(): void {
     this.scheduleRefresh();
     this.schedulePrefetch();
+    this.deps.onStateChanged(this);
+  }
+
+  /**
+   * 自動再生: 最後の曲の関連動画を1曲追加して、再生を続ける
+   */
+  private async continueAutoplay(): Promise<void> {
+    const last = this.queue.tracks.at(-1);
+    if (!last?.videoId) return;
+    let entries: YtInfo[];
+    try {
+      entries = await this.deps.opener.related(last.videoId);
+    } catch (error) {
+      if (!this.destroyed) await this.notify(`⚠️ 自動再生の曲を取得できませんでした: ${errorMessage(error)}`);
+      return;
+    }
+    // 取得中に、退出・停止・曲の追加・設定の変更があれば追加しない
+    if (this.destroyed || !this.autoplay || !this.isIdle || this.queue.tracks.at(-1) !== last) return;
+
+    const next = pickRelated(entries, this.queue.tracks, this.deps.config.maxDurationSec);
+    if (!next) {
+      await this.notify('⚠️ 自動再生できる関連の曲が見つかりませんでした。');
+      return;
+    }
+    const track = { ...trackFromInfo(next, last.requestedBy, last.query), auto: true };
+    if (!(await this.engine.append(track))) {
+      await this.notify('⚠️ キューがいっぱいのため、自動再生を続けられませんでした。');
+    }
   }
 
   // --- Now Playing -----------------------------------------------------------
@@ -481,6 +601,7 @@ export class VoiceSession {
       queueSize: this.queue.size,
       nextTitle: next ? (next.title ?? next.query) : undefined,
       fromCache: this.fromCache,
+      autoplay: this.autoplay,
     });
   }
 

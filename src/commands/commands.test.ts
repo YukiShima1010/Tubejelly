@@ -52,6 +52,7 @@ const DM_ONLY_COMMANDS = [
 
 /** サーバーだけに出すVC系 */
 const GUILD_ONLY_COMMANDS = [
+  'autoplay',
   'clear',
   'jump',
   'leave',
@@ -65,6 +66,8 @@ const GUILD_ONLY_COMMANDS = [
   'remove',
   'resume',
   'save',
+  'search',
+  'seek',
   'shuffle',
   'skip',
   'stop',

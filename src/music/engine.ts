@@ -1,4 +1,4 @@
-import type { ActiveSource } from './source.js';
+import type { ActiveSource, OpenOptions } from './source.js';
 import type { AdvanceReason, LoopMode, MusicQueue, Track } from './queue.js';
 
 /**
@@ -12,7 +12,7 @@ import type { AdvanceReason, LoopMode, MusicQueue, Track } from './queue.js';
  */
 
 export interface EngineHooks {
-  openSource(track: Track, options: { forceWait: boolean }): Promise<ActiveSource>;
+  openSource(track: Track, options: OpenOptions): Promise<ActiveSource>;
   /** ソースの再生を始める（プレイヤーはIdleであること） */
   startPlayback(source: ActiveSource, track: Track): void;
   /** プレイヤーを止める。Idleイベントが発生する（handleIdle が呼ばれる）場合は true */
@@ -77,6 +77,18 @@ export class PlaybackEngine {
       const result = this.queue.insert([draft], where);
       if (result.inserted > 0) this.hooks.onQueueChanged();
       return result;
+    });
+  }
+
+  /**
+   * 確定済みの曲を末尾に追加し、必要なら再生を始める。キューがいっぱいなら false
+   */
+  append(track: Track): Promise<boolean> {
+    return this.run(() => {
+      if (this.queue.insert([track], 'end').inserted === 0) return false;
+      this.kick();
+      this.hooks.onQueueChanged();
+      return true;
     });
   }
 
@@ -169,6 +181,36 @@ export class PlaybackEngine {
   }
 
   /**
+   * 再生中の曲を、指定した位置（秒）から再生し直す。曲の再生が始まっていなければ false
+   */
+  seek(startSec: number): Promise<boolean> {
+    return this.run(() => {
+      const track = this.queue.current;
+      if (!this.active || !this.currentSource || !track) return false;
+      this.halt();
+      this.beginLoad({ startSec, announce: false });
+      return true;
+    });
+  }
+
+  /**
+   * 保存しておいたキューを、途中から再生する（再起動後の復元）。すでに曲があれば何もしない
+   */
+  restore(tracks: Track[], cursor: number, startSec: number): Promise<boolean> {
+    return this.run(() => {
+      if (this.disposed || this.active || this.queue.size > 0) return false;
+      this.queue.insert(tracks, 'end');
+      if (!this.queue.beginAt(cursor)) {
+        this.queue.stop();
+        return false;
+      }
+      this.beginLoad({ startSec });
+      this.hooks.onQueueChanged();
+      return true;
+    });
+  }
+
+  /**
    * 再生を止めてキューを全消去する
    */
   stop(): Promise<void> {
@@ -219,7 +261,8 @@ export class PlaybackEngine {
         if (source.rewound() && track && this.retriedTrackId !== track.id) {
           this.retriedTrackId = track.id;
           this.disposeSource();
-          this.beginLoad(true);
+          // 途中からの再生は完成したファイルを使うので、巻き戻りは先頭からの再生でだけ起きる
+          this.beginLoad({ forceWait: true });
           return;
         }
         if (track) this.hooks.onSkipped(track, error.message);
@@ -257,6 +300,12 @@ export class PlaybackEngine {
    * 読み込み中の曲があれば取り消す
    */
   private interrupt(reason: AdvanceReason): void {
+    this.halt();
+    this.advanceAndBegin(reason);
+  }
+
+  /** 再生と読み込みを止める（曲は進めない） */
+  private halt(): void {
     if (!this.hooks.isPlayerIdle() && this.hooks.stopPlayback()) {
       this.ignoreIdle++;
     }
@@ -264,7 +313,6 @@ export class PlaybackEngine {
     this.waitingFor = undefined;
     this.playbackError = undefined;
     this.disposeSource();
-    this.advanceAndBegin(reason);
   }
 
   private advanceAndBegin(reason: AdvanceReason): void {
@@ -286,8 +334,10 @@ export class PlaybackEngine {
 
   /**
    * 現在のトラックの読み込みを始める。読み込み中は直列化を止めない（スキップなどで取り消せる）
+   * @param options.announce 曲の開始として知らせる（同じ曲の途中への移動では知らせない）
    */
-  private beginLoad(forceWait = false): void {
+  private beginLoad(options: Partial<OpenOptions> & { announce?: boolean } = {}): void {
+    const { forceWait = false, startSec = 0, announce = true } = options;
     const track = this.queue.current;
     if (!track) {
       this.finishQueue(false, false);
@@ -306,13 +356,13 @@ export class PlaybackEngine {
     }
 
     const token = ++this.token;
-    this.hooks.openSource(track, { forceWait }).then(
-      (source) => void this.run(() => this.onLoaded(token, track, source)),
+    this.hooks.openSource(track, { forceWait, startSec }).then(
+      (source) => void this.run(() => this.onLoaded(token, track, source, announce)),
       (error) => void this.run(() => this.onLoadFailed(token, track, error))
     );
   }
 
-  private onLoaded(token: number, track: Track, source: ActiveSource): void {
+  private onLoaded(token: number, track: Track, source: ActiveSource, announce: boolean): void {
     if (token !== this.token || this.disposed) {
       source.dispose();
       return;
@@ -321,7 +371,7 @@ export class PlaybackEngine {
     this.playbackError = undefined;
     this.hooks.startPlayback(source, track);
     this.queue.markStarted();
-    this.hooks.onTrackStarted(track, source);
+    if (announce) this.hooks.onTrackStarted(track, source);
     this.hooks.onQueueChanged();
   }
 

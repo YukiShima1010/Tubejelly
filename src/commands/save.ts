@@ -22,7 +22,8 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
   }
 
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-  await getMusicManager().runHeavy(() =>
-    saveTrack(track, interaction.user.id, (content) => interaction.editReply({ content }))
+  const manager = getMusicManager();
+  await manager.runHeavy(() =>
+    saveTrack(manager.cache, track, interaction.user.id, (content) => interaction.editReply({ content }))
   );
 }

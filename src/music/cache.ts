@@ -17,6 +17,17 @@ export type AudioExtension = (typeof AUDIO_EXTENSIONS)[number];
 /** 放置されたファイルとみなすまでの時間 */
 export const STALE_MS = 60 * 60 * 1000;
 
+/** MP3として保存するときに埋め込むタグ（yt-dlp の --embed-metadata と同じ選び方） */
+export interface AudioTags {
+  title: string;
+  artist: string;
+  album?: string;
+  albumArtist?: string;
+  genre?: string;
+  /** YYYYMMDD */
+  date?: string;
+}
+
 export interface CacheMeta {
   id: string;
   title: string;
@@ -24,6 +35,8 @@ export interface CacheMeta {
   duration: number;
   thumbnail?: string;
   webpage_url?: string;
+  /** 無いのは、この項目を加える前に作られたキャッシュ（/save で使えない） */
+  tags?: AudioTags;
   /** 音声ファイル名（`<videoId>.<ext>`） */
   file: string;
   cachedAt: number;
@@ -236,6 +249,7 @@ export class MusicCache {
         duration: input.duration,
         thumbnail: input.thumbnail,
         webpage_url: input.webpage_url,
+        tags: input.tags,
         file: `${videoId}.${ext}`,
         cachedAt: this.now(),
       };

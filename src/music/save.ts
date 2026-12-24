@@ -1,15 +1,40 @@
 import type { Message } from 'discord.js';
 import chalk from 'chalk';
-import type { VideoInfo } from '../types.js';
+import type { DownloadResult, VideoInfo } from '../types.js';
 import { downloadAsMP3 } from '../utils/download.js';
 import { getUserMusicPath } from '../utils/userConfig.js';
+import type { MusicCache } from './cache.js';
+import { saveCachedAsMP3 } from './convert.js';
 import type { Track } from './queue.js';
 
 /**
- * 再生中の曲を、既存の /add と同じ方法でJellyfinのライブラリ（MP3）へ保存する
+ * キャッシュ（ダウンロード中なら完了を待つ）から保存する。使えなければ null
+ */
+async function saveFromCache(
+  cache: MusicCache,
+  videoId: string,
+  info: VideoInfo,
+  musicPath: string
+): Promise<DownloadResult | null> {
+  try {
+    const entry = await (cache.getInflight(videoId) ?? cache.lookup(videoId));
+    return entry && (await saveCachedAsMP3(entry, info, musicPath));
+  } catch (error) {
+    console.warn(
+      chalk.yellow(`⚠️ キャッシュからの保存に失敗したため、ダウンロードします: ${videoId}`),
+      error instanceof Error ? error.message : error
+    );
+    return null;
+  }
+}
+
+/**
+ * 再生中の曲を、Jellyfinのライブラリ（MP3）へ保存する。キャッシュがあれば変換だけで済ませ、
+ * なければ既存の /add と同じ方法でダウンロードする
  * @param reply 結果の通知（呼び出し元のインタラクションに返信する）
  */
 export async function saveTrack(
+  cache: MusicCache,
   track: Track,
   userId: string,
   reply: (content: string) => Promise<unknown>
@@ -41,7 +66,9 @@ export async function saveTrack(
 
   try {
     console.log(chalk.blue(`💾 VC再生中の曲を保存: ${url} (ユーザー: ${userId})`));
-    const result = await downloadAsMP3(url, info, silentMessage, musicPath);
+    const result =
+      (await saveFromCache(cache, track.videoId, info, musicPath)) ??
+      (await downloadAsMP3(url, info, silentMessage, musicPath));
     if (result.skipped) {
       await reply(`⏭️ **スキップ**\nこの曲は既にダウンロード済みです。\n📁 ${result.filename}`);
     } else {

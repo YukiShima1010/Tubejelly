@@ -6,6 +6,7 @@ import {
   TailRewindError,
   checkRejection,
   chooseDeliveryMode,
+  fetchRelated,
   fetchVideoInfo,
   pickExtension,
   spawnFfmpeg,
@@ -21,6 +22,9 @@ import type { Track } from './queue.js';
 /**
  * 再生ソースの用意（キャッシュの検索・ダウンロード・ffmpegの起動）。設計書 6.2〜6.6
  */
+
+/** 自動再生の候補として見る関連動画の数 */
+const RELATED_COUNT = 25;
 
 /** ライブ配信・長さ超過など、再生を拒否する条件に当たった */
 export class TrackRejectedError extends Error {
@@ -48,11 +52,20 @@ export interface ActiveSource {
   fromCache: boolean;
   completion: Promise<void>;
   meta?: CacheMetaInput;
+  /** 再生を始めた位置（秒）。表示位置に足す */
+  startSec: number;
   /** 入力・ffmpegの失敗（なければ null） */
   failure(): Error | null;
   /** 追いかけ読み中にファイルが巻き戻った */
   rewound(): boolean;
   dispose(): void;
+}
+
+export interface OpenOptions {
+  /** 追いかけ再生をせず、ダウンロードの完了を待つ */
+  forceWait: boolean;
+  /** 再生を始める位置（秒） */
+  startSec: number;
 }
 
 interface StartedDownload {
@@ -68,6 +81,7 @@ function entryMeta(entry: CacheEntry): CacheMetaInput {
     duration: entry.meta.duration,
     thumbnail: entry.meta.thumbnail,
     webpage_url: entry.meta.webpage_url,
+    tags: entry.meta.tags,
   };
 }
 
@@ -90,6 +104,11 @@ export class SourceOpener {
     const info = await fetchVideoInfo(videoId, this.spawn);
     this.infos.put(info);
     return info;
+  }
+
+  /** 関連動画（自動再生の候補） */
+  related(videoId: string): Promise<YtInfo[]> {
+    return fetchRelated(videoId, RELATED_COUNT, this.spawn);
   }
 
   /**
@@ -199,13 +218,14 @@ export class SourceOpener {
 /**
  * 入力をffmpegへ渡し、再生できる状態のソースにする（Opusのエンコードはffmpegが行う）
  */
-export function createActiveSource(playback: PlaybackInput): ActiveSource {
-  const ffmpeg = spawnFfmpeg(playback.input);
+export function createActiveSource(playback: PlaybackInput, startSec = 0): ActiveSource {
+  const ffmpeg = spawnFfmpeg(playback.input, startSec);
   return {
     stream: ffmpeg.stream,
     fromCache: playback.fromCache,
     completion: playback.completion,
     meta: playback.meta,
+    startSec,
     failure: () => ffmpeg.failure(),
     rewound: () => ffmpeg.failure() instanceof TailRewindError,
     dispose: () => ffmpeg.kill(),
@@ -216,11 +236,13 @@ export function createActiveSource(playback: PlaybackInput): ActiveSource {
  * エンジンへ渡す「トラック → 再生ソース」の関数
  */
 export function createSourceFactory(opener: SourceOpener) {
-  return async (track: Track, options: { forceWait: boolean }): Promise<ActiveSource> => {
+  return async (track: Track, options: OpenOptions): Promise<ActiveSource> => {
     if (!track.videoId) {
       throw new Error('動画IDが未確定のトラックは再生できません');
     }
-    const playback = await opener.open(track.videoId, { forceWait: options.forceWait });
-    return createActiveSource(playback);
+    // 途中から始めるときは、シークできる完成済みのファイルを使う
+    const forceWait = options.forceWait || options.startSec > 0;
+    const playback = await opener.open(track.videoId, { forceWait });
+    return createActiveSource(playback, options.startSec);
   };
 }

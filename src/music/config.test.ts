@@ -35,6 +35,8 @@ describe('loadMusicConfig', () => {
     assert.equal(config.cacheMaxBytes, 512 * 1024 ** 2);
     assert.equal(config.cacheTtlMs, 3 * 24 * 3600 * 1000);
     assert.equal(config.emptyLeaveGraceMs, 10_000);
+    assert.equal(loadMusicConfig({}).restoreMs, 600_000);
+    assert.equal(loadMusicConfig({ VC_RESTORE_MINUTES: '0' }).restoreMs, 0);
     assert.equal(config.debugStats, true);
   });
 

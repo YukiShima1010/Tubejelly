@@ -34,6 +34,7 @@ import { checkCommandScope } from './utils/commandScope.js';
 import { findPastedYouTube, parseBooleanEnv } from './utils/urlPaste.js';
 import { ALL_ARTISTS_PREFIX, handleAllArtistsButton } from './commands/artists.js';
 import { getMusicManager } from './music/manager.js';
+import { SEARCH_PREFIX, handleSearchSelect } from './music/search.js';
 
 dotenv.config();
 
@@ -178,6 +179,13 @@ client.once(Events.ClientReady, async (c) => {
       console.error(chalk.red('❌ 音楽キャッシュの準備に失敗:'), error);
     });
 
+  // 再起動の前まで再生していれば、続きから再生する
+  await getMusicManager()
+    .restoreSession(c)
+    .catch((error) => {
+      console.error(chalk.red('❌ 再起動前のキューの復元に失敗:'), error);
+    });
+
   console.log(chalk.green.bold(`\n🚀 準備完了！コマンドを受け付けています。\n`));
 });
 
@@ -257,6 +265,16 @@ client.on(Events.InteractionCreate, async (interaction) => {
     } catch (error) {
       console.error(chalk.red(`❌ ボタンの処理エラー: ${interaction.customId}`), error);
       await replyError(interaction, '❌ ボタンの処理中にエラーが発生しました。');
+    }
+    return;
+  }
+
+  if (interaction.isStringSelectMenu()) {
+    try {
+      if (interaction.customId.startsWith(SEARCH_PREFIX)) await handleSearchSelect(interaction);
+    } catch (error) {
+      console.error(chalk.red(`❌ 選択メニューの処理エラー: ${interaction.customId}`), error);
+      await replyError(interaction, '❌ 選択した曲の処理中にエラーが発生しました。');
     }
     return;
   }
