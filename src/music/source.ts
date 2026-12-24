@@ -6,6 +6,7 @@ import {
   TailRewindError,
   checkRejection,
   chooseDeliveryMode,
+  fetchVideoInfo,
   pickExtension,
   spawnFfmpeg,
   startDownload,
@@ -14,6 +15,7 @@ import {
   type SpawnFn,
   type YtInfo,
 } from './fetcher.js';
+import { InfoStore } from './infoStore.js';
 import type { Track } from './queue.js';
 
 /**
@@ -70,11 +72,25 @@ function entryMeta(entry: CacheEntry): CacheMetaInput {
 }
 
 export class SourceOpener {
+  private readonly infos = new InfoStore();
+
   constructor(
     private readonly cache: MusicCache,
     private readonly config: MusicConfig,
     private readonly spawn?: SpawnFn
   ) {}
+
+  /**
+   * キューに追加する動画のメタ情報。キャッシュ済みならyt-dlpを起動しない。
+   * 取得した情報は、続くダウンロードで使い回す
+   */
+  async describe(videoId: string): Promise<YtInfo> {
+    const hit = await this.cache.lookup(videoId);
+    if (hit) return { id: videoId, ...entryMeta(hit) };
+    const info = await fetchVideoInfo(videoId, this.spawn);
+    this.infos.put(info);
+    return info;
+  }
 
   /**
    * 再生用の入力を用意する
@@ -151,7 +167,7 @@ export class SourceOpener {
     if (existing) return { existing };
 
     const paths = this.cache.paths(videoId);
-    const handle = startDownload(videoId, paths.dl, this.spawn);
+    const handle = startDownload(videoId, paths.dl, this.spawn, this.infos.take(videoId));
 
     const info = handle.info.then((value) => {
       const reason = checkRejection(value, this.config.maxDurationSec);

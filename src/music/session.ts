@@ -21,7 +21,6 @@ import {
   checkRejection,
   fetchPlaylistInfo,
   fetchSearchInfo,
-  fetchVideoInfo,
   toCacheMeta,
   type YtInfo,
 } from './fetcher.js';
@@ -392,7 +391,7 @@ export class VoiceSession {
 
       const info =
         resolved.kind === 'video'
-          ? await fetchVideoInfo(resolved.videoId)
+          ? await this.deps.opener.describe(resolved.videoId)
           : await fetchSearchInfo(resolved.query);
       if (!isValidVideoId(info.id)) return await fail('動画が見つかりませんでした');
       const rejection = checkRejection(info, this.deps.config.maxDurationSec);

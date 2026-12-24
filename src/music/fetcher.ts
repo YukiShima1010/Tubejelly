@@ -287,17 +287,18 @@ export interface ChildLike {
   kill(): void;
 }
 
-export type SpawnFn = (file: string, args: string[]) => ChildLike;
+/** @param input 標準入力へ渡す文字列（省略時は標準入力を使わない） */
+export type SpawnFn = (file: string, args: string[], input?: string) => ChildLike;
 
 /**
  * 既定の起動（execa）。優先度を下げて起動する
  */
-export const spawnWithNice: SpawnFn = (file, args) => {
+export const spawnWithNice: SpawnFn = (file, args, input) => {
   const command = withNice(file, args);
   const child = execa(command.file, command.args, {
     buffer: false,
     reject: false,
-    stdin: 'ignore',
+    ...(input === undefined ? { stdin: 'ignore' as const } : { input }),
   });
   return {
     stdout: child.stdout as Readable,
@@ -331,17 +332,20 @@ export function abortActiveDownloads(): void {
 
 /**
  * yt-dlp を1回だけ起動し、メタ情報を受け取りながらダウンロードする（設計書 6.3）
+ * @param infoJson 追加時に取得済みのメタ情報。渡すと情報の取得を省く。
+ *   音声のURLが使えなくなっていれば、yt-dlpが webpage_url から取り直す
  */
 export function startDownload(
   videoId: string,
   dlPath: string,
-  spawn: SpawnFn = spawnWithNice
+  spawn: SpawnFn = spawnWithNice,
+  infoJson?: string
 ): DownloadHandle {
   if (!isValidVideoId(videoId)) {
     throw new Error(`不正な動画IDです: ${videoId}`);
   }
 
-  const child = spawn('yt-dlp', [
+  const args = [
     ...COMMON_ARGS,
     '--no-playlist',
     '--no-part',
@@ -354,8 +358,10 @@ export function startDownload(
     'bestaudio[acodec=opus]/bestaudio/best',
     '-o',
     dlPath,
-    YOUTUBE_WATCH_URL(videoId),
-  ]);
+    // 「-」は標準入力
+    ...(infoJson === undefined ? [YOUTUBE_WATCH_URL(videoId)] : ['--load-info-json', '-']),
+  ];
+  const child = spawn('yt-dlp', args, infoJson);
 
   let state: WriterStatus = { state: 'running' };
   let aborted = false;
