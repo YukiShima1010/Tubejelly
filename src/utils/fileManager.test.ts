@@ -11,8 +11,9 @@ import {
   getMusicFileByIndex,
   mapWithConcurrency,
   readTags,
+  sanitizeFilename,
 } from './fileManager.js';
-import { buildTags, updateMetadata } from './metadata.js';
+import { buildTags, organizeFile, updateMetadata } from './metadata.js';
 
 /** ID3タグ付きの小さなファイル（音声データの代わりに0埋め） */
 async function writeTagged(filePath: string, tags: NodeID3.Tags): Promise<void> {
@@ -114,6 +115,42 @@ describe('mapWithConcurrency', () => {
 
   it('空の配列', async () => {
     assert.deepEqual(await mapWithConcurrency([], 4, async (n: number) => n), []);
+  });
+});
+
+describe('sanitizeFilename', () => {
+  it('「.」「..」を、親フォルダなどを指さない名前にする（I-21）', () => {
+    assert.equal(sanitizeFilename('.'), '-');
+    assert.equal(sanitizeFilename('..'), '--');
+    assert.equal(sanitizeFilename(' .. '), '--');
+  });
+
+  it('空になる名前は Unknown にする', () => {
+    assert.equal(sanitizeFilename(''), 'Unknown');
+    assert.equal(sanitizeFilename(' \u3000 '), 'Unknown');
+  });
+
+  it('通常の名前の結果は変えない（保存済みファイルとの重複判定のため）', () => {
+    for (const name of ['曲名...', '...Baby One More Time', '...', 'Mr. A', '.hack', 'a..b']) {
+      assert.equal(sanitizeFilename(name), name);
+    }
+    assert.equal(sanitizeFilename(' AC/DC  Live? '), 'AC-DC Live-');
+    assert.equal(sanitizeFilename('../..'), '..-..');
+  });
+
+  it('アーティスト名・アルバム名が「..」でも、保存先の外へ移動しない（I-21）', async () => {
+    const parent = await fs.mkdtemp(path.join(os.tmpdir(), 'tubejelly-escape-'));
+    try {
+      const base = path.join(parent, 'users', 'music');
+      await fs.mkdir(base, { recursive: true });
+      const source = path.join(base, 'a.mp3');
+      await fs.writeFile(source, 'x');
+      const moved = await organizeFile(source, '..', '..', '曲', base);
+      assert.equal(moved, path.join(base, '--', '--', '曲.mp3'));
+      assert.equal(await fs.readFile(path.join(base, '--', '--', '曲.mp3'), 'utf8'), 'x');
+    } finally {
+      await fs.rm(parent, { recursive: true, force: true });
+    }
   });
 });
 

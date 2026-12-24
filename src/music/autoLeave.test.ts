@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { countHumans, decideEmptyLeave } from './autoLeave.js';
+import { countHumans, decideEmptyLeave, decideVoiceUpdate } from './autoLeave.js';
 
 const human = { user: { bot: false } };
 const bot = { user: { bot: true } };
@@ -36,5 +36,34 @@ describe('decideEmptyLeave', () => {
 
   it('全員いなくなり、猶予があれば待つ', () => {
     assert.equal(decideEmptyLeave(0, 10_000), 'wait');
+  });
+});
+
+describe('decideVoiceUpdate', () => {
+  const session = { guildId: 'g', channelId: 'A', botId: 'me' };
+  const decide = (userId: string, oldChannelId: string | null, newChannelId: string | null, guildId = 'g') =>
+    decideVoiceUpdate({ guildId, userId, oldChannelId, newChannelId }, session);
+
+  it('このBotが別のVCへ移ったら追従する', () => {
+    assert.equal(decide('me', 'A', 'B'), 'follow');
+    // 途中の通知を受け取れていなくても、今いる場所で判定する
+    assert.equal(decide('me', 'X', 'B'), 'follow');
+    assert.equal(decide('me', null, 'B'), 'follow');
+  });
+
+  it('このBotの切断や、同じVCでの状態変化では追従しない', () => {
+    assert.equal(decide('me', 'A', null), 'recount');
+    assert.equal(decide('me', 'A', 'A'), 'recount');
+  });
+
+  it('他のBotや人の移動では追従せず、セッションのVCに関わるときだけ数え直す', () => {
+    assert.equal(decide('other', 'A', 'B'), 'recount');
+    assert.equal(decide('other', 'B', 'A'), 'recount');
+    assert.equal(decide('other', 'B', 'C'), 'ignore');
+  });
+
+  it('別サーバーの出来事は無視する', () => {
+    assert.equal(decide('me', null, 'B', 'g2'), 'ignore');
+    assert.equal(decide('other', 'B', null, 'g2'), 'ignore');
   });
 });

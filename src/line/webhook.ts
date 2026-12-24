@@ -12,8 +12,9 @@ import {
   downloadVideoPlaylist,
   getPlaylistInfo,
   getVideoInfo,
+  classifyYouTubeUrl,
   normalizeYouTubePlaylistUrl,
-  normalizeYouTubeVideoUrl,
+  type YouTubeTarget,
 } from '../utils/download.js';
 import { formatFileSize, getAllMusicFiles, getMusicFileByIndex } from '../utils/fileManager.js';
 import { getLineUserMusicPath, getLineUserVideoPath } from '../utils/userConfig.js';
@@ -225,6 +226,27 @@ function extractYouTubeCandidates(text: string): string[] {
   return Array.from(candidates);
 }
 
+/**
+ * 本文から保存するURLを決める。無ければ null。
+ * - 貼り付けと `add`: `watch?v=…&list=…` はその1曲だけ
+ * - `add_list`: 明示的な指定なので、動画IDが付いていてもプレイリスト全体
+ */
+export function findLineDownloadTarget(text: string): YouTubeTarget | null {
+  const candidates = extractYouTubeCandidates(text);
+
+  if (parseLineCommand(text)?.name === 'add_list') {
+    for (const candidate of candidates) {
+      const url = normalizeYouTubePlaylistUrl(candidate);
+      if (url) return { kind: 'playlist', url };
+    }
+  }
+
+  const targets = candidates
+    .map((candidate) => classifyYouTubeUrl(candidate))
+    .filter((target): target is YouTubeTarget => target !== null);
+  return targets.find((target) => target.kind === 'playlist') ?? targets[0] ?? null;
+}
+
 function createLineDownloadMessageAdapter(): Message {
   const channel = {
     send: async () => {
@@ -245,16 +267,12 @@ async function processLineDownload(
   messenger: LineMessenger,
   options?: LineDownloadOptions
 ): Promise<void> {
-  const candidates = extractYouTubeCandidates(text);
+  const target = findLineDownloadTarget(text);
   const isVideo = text.includes('動画');
   const targetPath = isVideo ? videoPath : musicPath;
 
-  const playlistUrl = candidates
-    .map((candidate) => normalizeYouTubePlaylistUrl(candidate))
-    .find((url): url is string => Boolean(url));
-
-  if (playlistUrl) {
-    const playlistInfo = await getPlaylistInfo(playlistUrl, options?.maxVideos);
+  if (target?.kind === 'playlist') {
+    const playlistInfo = await getPlaylistInfo(target.url, options?.maxVideos);
     if (playlistInfo.videos.length === 0) {
       throw new Error('プレイリストに動画が見つかりませんでした。');
     }
@@ -291,15 +309,12 @@ async function processLineDownload(
     return;
   }
 
-  const videoUrl = candidates
-    .map((candidate) => normalizeYouTubeVideoUrl(candidate))
-    .find((url): url is string => Boolean(url));
-
-  if (!videoUrl) {
+  if (!target) {
     await messenger.pushText(userId, '❌ YouTube動画またはプレイリストURLが見つかりませんでした。');
     return;
   }
 
+  const videoUrl = target.url;
   const videoInfo = await getVideoInfo(videoUrl);
   const messageAdapter = createLineDownloadMessageAdapter();
   const result = isVideo
@@ -640,10 +655,9 @@ async function handleLineCommand(
     };
 
     await runWithAck('📨 受け付けました。', async () => {
-      const textForDownload = parsed.name === 'add_list' ? rawText : rawText;
       await processLineDownload(
         userId,
-        textForDownload,
+        rawText,
         musicPath,
         videoPath,
         messenger,

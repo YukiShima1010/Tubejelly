@@ -6,13 +6,13 @@ import { URL } from 'url';
 import type { Message } from 'discord.js';
 import type { VideoInfo, PlaylistInfo, DownloadResult, BatchDownloadResult } from '../types.js';
 import {
-  checkFileExists,
   getFileSize,
   formatFileSize,
   formatDuration,
   sanitizeFilename,
 } from './fileManager.js';
 import { updateMetadata } from './metadata.js';
+import { resolveDownloadPath } from './savePath.js';
 
 // YouTube URLのパターン
 export const YOUTUBE_URL_REGEX = /(?:youtube\.com|youtu\.be)\//i;
@@ -53,6 +53,10 @@ function extractVideoIdFromPath(pathname: string): string | null {
   }
 
   const [prefix, id] = parts;
+  // /embed/videoseries?list=… はプレイリストの埋め込みURL（11文字だが動画IDではない）
+  if (id === 'videoseries') {
+    return null;
+  }
   if (['shorts', 'live', 'embed', 'v'].includes(prefix) && YOUTUBE_VIDEO_ID_REGEX.test(id)) {
     return id;
   }
@@ -161,6 +165,28 @@ export function normalizeYouTubePlaylistUrl(input: string): string | null {
   return `https://www.youtube.com/playlist?list=${listId}`;
 }
 
+export interface YouTubeTarget {
+  kind: 'video' | 'playlist';
+  /** 正規化済みのURL */
+  url: string;
+}
+
+/**
+ * URLを「1曲」か「プレイリスト」に分類する。YouTubeの動画・プレイリストでなければ null。
+ * `watch?v=…&list=…` はその1曲だけとする（VC再生の classifyInput と同じ規則）。
+ * YouTube Musicの曲URLに付くラジオ全体を、上限なしで保存しないため
+ */
+export function classifyYouTubeUrl(input: string): YouTubeTarget | null {
+  const videoUrl = normalizeYouTubeVideoUrl(input);
+  const playlistUrl = normalizeYouTubePlaylistUrl(input);
+  const isPlaylistPage = /^[^?#]*\/playlist\/?(?:[?#]|$)/i.test(input.trim());
+
+  if (playlistUrl && (isPlaylistPage || !videoUrl)) {
+    return { kind: 'playlist', url: playlistUrl };
+  }
+  return videoUrl ? { kind: 'video', url: videoUrl } : null;
+}
+
 /**
  * YouTube動画情報の取得
  */
@@ -244,24 +270,22 @@ export async function downloadAsMP3(
   const downloadTitle = createDownloadTitle(finalTitle, finalArtist);
 
   // ファイル名を構築
-  let outputPath: string;
+  let outputDir = basePath;
   if (finalAlbum && finalArtist) {
     // アーティスト/アルバム/曲名.mp3 の構造
-    const artistDir = path.join(basePath, sanitize(finalArtist));
-    const albumDir = path.join(artistDir, sanitize(finalAlbum));
+    outputDir = path.join(basePath, sanitize(finalArtist), sanitize(finalAlbum));
 
     // ディレクトリを作成
-    await fs.mkdir(albumDir, { recursive: true });
-
-    const filename = `${sanitize(downloadTitle)}.mp3`;
-    outputPath = path.join(albumDir, filename);
-  } else {
-    const filename = `${sanitize(downloadTitle)}.mp3`;
-    outputPath = path.join(basePath, filename);
+    await fs.mkdir(outputDir, { recursive: true });
   }
 
-  // 重複チェック
-  const fileExists = await checkFileExists(outputPath);
+  // 重複チェック（同名でも別の動画なら、名前を分けて保存する）
+  const { path: outputPath, exists: fileExists } = await resolveDownloadPath(
+    outputDir,
+    sanitize(downloadTitle),
+    '.mp3',
+    videoInfo.videoId
+  );
   if (fileExists) {
     const existingSize = await getFileSize(outputPath);
 
@@ -383,13 +407,18 @@ export async function downloadAsVideo(
 ): Promise<DownloadResult> {
   const sanitize = sanitizeFilename;
   const title = createDownloadTitle(videoInfo.title, videoInfo.author);
-  const outputPath = path.join(basePath, `${sanitize(title)}.mp4`);
+  const { path: outputPath, exists: fileExists } = await resolveDownloadPath(
+    basePath,
+    sanitize(title),
+    '.mp4',
+    videoInfo.videoId
+  );
 
   if (!message.channel || !('send' in message.channel)) {
     throw new Error('メッセージの送信ができません');
   }
 
-  if (await checkFileExists(outputPath)) {
+  if (fileExists) {
     const existingSize = await getFileSize(outputPath);
     await message.channel.send(
       `${progressPrefix}⏭️ スキップ（既に存在します）\n` + `📦 ${formatFileSize(existingSize)}`
@@ -416,6 +445,9 @@ export async function downloadAsVideo(
       'bestvideo[height<=1080]+bestaudio/best[height<=1080]',
       '--merge-output-format',
       'mp4',
+      // 保存元のURLを埋め込む（同名の別の動画を見分けるため）
+      '--embed-metadata',
+      '--no-embed-chapters',
       '--output',
       outputPath,
       '--no-playlist',

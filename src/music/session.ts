@@ -111,7 +111,7 @@ export class VoiceSession {
   private readonly prefetching = new Set<string>();
 
   constructor(
-    readonly channel: VoiceBasedChannel,
+    private currentChannel: VoiceBasedChannel,
     private textChannel: SendableChannels,
     private readonly deps: SessionDeps
   ) {
@@ -140,6 +140,11 @@ export class VoiceSession {
       onQueueChanged: () => this.onQueueChanged(),
     };
     this.engine = new PlaybackEngine(this.queue, hooks);
+  }
+
+  /** Botが今いるVC（管理者に移動されると変わる） */
+  get channel(): VoiceBasedChannel {
+    return this.currentChannel;
   }
 
   get isDestroyed(): boolean {
@@ -198,6 +203,16 @@ export class VoiceSession {
   }
 
   /**
+   * Botが別のVCへ移動されたときに追従する（再生は続ける）
+   * 音声の接続先は @discordjs/voice が自分で切り替えるので、ここでは操作できるVCと人数の判定先だけを変える
+   */
+  moveTo(channel: VoiceBasedChannel): void {
+    this.currentChannel = channel;
+    // 元のVCで始まった無人タイマーは引き継がない
+    this.cancelEmptyTimer();
+  }
+
+  /**
    * 切断時の復旧（設計書 6.9）
    * - 4014（VCから移動・キックされた）: 5秒以内に再接続が始まれば移動、そうでなければ終了
    * - それ以外: 最大3回まで再接続を試みる
@@ -218,7 +233,9 @@ export class VoiceSession {
 
     if (connection.rejoinAttempts < MAX_REJOIN_ATTEMPTS) {
       await sleep((connection.rejoinAttempts + 1) * 5_000);
-      if (this.destroyed) return;
+      // 待つ間に、VCの移動などで接続が進んでいたら邪魔しない
+      if (this.destroyed || connection.state.status !== VoiceConnectionStatus.Disconnected) return;
+      // 接続先は joinConfig にあり、移動の通知を受けたライブラリが更新している
       connection.rejoin();
       return;
     }

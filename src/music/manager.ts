@@ -6,7 +6,7 @@ import type {
 } from 'discord.js';
 import chalk from 'chalk';
 import { isRegisteredUser } from '../utils/userConfig.js';
-import { countHumans, decideEmptyLeave } from './autoLeave.js';
+import { countHumans, decideEmptyLeave, decideVoiceUpdate } from './autoLeave.js';
 import { MusicCache } from './cache.js';
 import { getMusicConfig } from './config.js';
 import { abortActiveDownloads } from './fetcher.js';
@@ -15,7 +15,7 @@ import { formatQueue } from './queueView.js';
 import { saveTrack } from './save.js';
 import { VoiceSession } from './session.js';
 import { SourceOpener } from './source.js';
-import { voiceChannelOf } from './voice.js';
+import { isInSessionChannel, voiceChannelOf } from './voice.js';
 
 /**
  * VC音楽再生の全体管理（セッションは1つだけ。設計書 5章）
@@ -107,13 +107,18 @@ export class MusicManager {
         if (this.session === destroyed) this.session = undefined;
       },
     });
-    this.creating = session.connect().then(() => session);
+    this.creating = session.connect().then(() => {
+      this.session = session;
+      // 接続が終わる前に移動されていた場合は、通知を受け取れていないのでここで追従する
+      this.followBot(session);
+      if (session.isDestroyed) throw new Error('移動先のVCに誰もいないため、終了しました');
+      return session;
+    });
     try {
       await this.creating;
     } finally {
       this.creating = undefined;
     }
-    this.session = session;
     return session;
   }
 
@@ -125,24 +130,51 @@ export class MusicManager {
   }
 
   /**
-   * VCの人数が変わったときの自動退出（設計書 6.9）
+   * VCの出入りがあったときの、Botの移動への追従と自動退出（設計書 6.9）
    */
   handleVoiceStateUpdate(oldState: VoiceState, newState: VoiceState): void {
     const session = this.getSession();
     if (!session) return;
-    const channelId = session.channel.id;
-    if (oldState.channelId !== channelId && newState.channelId !== channelId) return;
 
-    const channel = newState.guild.channels.cache.get(channelId) as VoiceBasedChannel | undefined;
-    if (!channel) return;
+    const action = decideVoiceUpdate(
+      {
+        guildId: newState.guild.id,
+        userId: newState.id,
+        oldChannelId: oldState.channelId,
+        newChannelId: newState.channelId,
+      },
+      {
+        guildId: session.channel.guild.id,
+        channelId: session.channel.id,
+        botId: newState.client.user.id,
+      }
+    );
+    if (action === 'ignore') return;
+    if (action === 'follow') this.followBot(session);
+    else this.applyEmptyLeave(session);
+  }
 
-    const decision = decideEmptyLeave(countHumans(channel.members.values()), this.config.emptyLeaveGraceMs);
+  /**
+   * Botが今いるVCがセッションのVCと違えば、そちらへ切り替えて人数を数え直す
+   */
+  private followBot(session: VoiceSession): void {
+    const { guild, client } = session.channel;
+    const channel = voiceChannelOf(guild, client.user.id);
+    if (!channel || channel.id === session.channel.id) return;
+    console.log(chalk.gray(`🔀 BotのVC移動に追従: ${session.channel.name} → ${channel.name}`));
+    session.moveTo(channel);
+    this.applyEmptyLeave(session);
+  }
+
+  private applyEmptyLeave(session: VoiceSession): void {
+    const graceMs = this.config.emptyLeaveGraceMs;
+    const decision = decideEmptyLeave(countHumans(session.channel.members.values()), graceMs);
     if (decision === 'stay') {
       session.cancelEmptyTimer();
     } else if (decision === 'leave-now') {
       void session.destroy('全員がVCから退出したため、終了しました');
     } else {
-      session.startEmptyTimer(this.config.emptyLeaveGraceMs);
+      session.startEmptyTimer(graceMs);
     }
   }
 
@@ -167,7 +199,7 @@ export class MusicManager {
     const sameVoiceRequired = !SAME_GUILD_ACTIONS.includes(parsed.action);
     if (
       sameVoiceRequired &&
-      voiceChannelOf(interaction.guild, interaction.user.id)?.id !== session.channel.id
+      !isInSessionChannel(session, interaction.guild, interaction.user.id)
     ) {
       await deny('❌ Botと同じVCに参加している必要があります。');
       return;

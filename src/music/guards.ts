@@ -2,7 +2,7 @@ import type { ChatInputCommandInteraction } from 'discord.js';
 import { isRegisteredUser } from '../utils/userConfig.js';
 import { getMusicManager } from './manager.js';
 import type { AddResult, VoiceSession } from './session.js';
-import { voiceChannelOf } from './voice.js';
+import { isInSessionChannel, voiceChannelOf } from './voice.js';
 
 /**
  * VC系コマンド共通の確認（登録ユーザー・サーバー内・同じVC）
@@ -53,7 +53,7 @@ export async function requireSession(
     return null;
   }
   const sameVoice = requirement.sameVoice ?? true;
-  if (sameVoice && voiceChannelOf(interaction.guild, interaction.user.id)?.id !== session.channel.id) {
+  if (sameVoice && !isInSessionChannel(session, interaction.guild, interaction.user.id)) {
     await deny(interaction, 'Botと同じVCに参加している必要があります。');
     return null;
   }
