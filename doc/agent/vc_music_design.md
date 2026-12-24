@@ -462,7 +462,7 @@ type AdvanceReason = 'finished' | 'skipped' | 'failed' | 'removed' | 'jumped' | 
 検索語は `ytsearch1:` の接頭辞付きで1つの引数としてyt-dlpへ渡す（オプションとして解釈されない）。
 
 - `watch?v=…&list=…` を動画のみとする理由: YouTube Musicの曲URLにはラジオ（`list=RDAMVM…`）が付くことが多く、再生のたびにラジオ全体がキューに入るのを防ぐため。
-- これは、`list=` 付きをプレイリストとして扱う既存のURL貼り付けダウンロード（`src/index.ts`）とは異なる。VC再生ではプレイリスト全体を追加したいときに `/playlist?list=` 形式のURLを使う。
+- URL貼り付けダウンロード（Discord・LINE）とLINEの `add` も同じ規則にそろえている（`classifyYouTubeUrl`）。`/add_list`・LINEの `add_list` は、明示的な指定なのでプレイリスト全体を保存する。VC再生ではプレイリスト全体を追加したいときに `/playlist?list=` 形式のURLを使う。
 
 ### 8.7 シャッフルの実装（OSS調査結果）
 
