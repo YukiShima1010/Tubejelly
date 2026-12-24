@@ -63,6 +63,7 @@ export interface NowPlayingState {
   queueSize: number;
   nextTitle?: string;
   fromCache: boolean;
+  autoplay?: boolean;
 }
 
 export interface NowPlayingMessage {
@@ -107,9 +108,9 @@ export function buildNowPlaying(state: NowPlayingState): NowPlayingMessage {
       { name: '🔁 ループ', value: LOOP_LABELS[state.loop], inline: true },
       { name: '📦 再生元', value: state.fromCache ? '💾 キャッシュ' : '🌐 ストリーム', inline: true },
       { name: '⏭ 次の曲', value: (state.nextTitle ?? 'なし').slice(0, 256), inline: false },
-      { name: '👤 リクエスト', value: `<@${track.requestedBy}>`, inline: true }
+      { name: '👤 リクエスト', value: track.auto ? '📻 自動再生' : `<@${track.requestedBy}>`, inline: true }
     )
-    .setFooter({ text: `キュー ${state.queueIndex} / ${state.queueSize}` });
+    .setFooter({ text: `キュー ${state.queueIndex} / ${state.queueSize}${state.autoplay ? ' ・ 自動再生: オン' : ''}` });
 
   if (track.videoId) {
     embed.setURL(`https://www.youtube.com/watch?v=${track.videoId}`);

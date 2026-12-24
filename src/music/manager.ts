@@ -1,5 +1,7 @@
+import { MessageFlags } from 'discord.js';
 import type {
   ButtonInteraction,
+  Client,
   SendableChannels,
   VoiceBasedChannel,
   VoiceState,
@@ -12,6 +14,7 @@ import { getMusicConfig } from './config.js';
 import { abortActiveDownloads } from './fetcher.js';
 import { nextLoopMode, parseCustomId, SAME_GUILD_ACTIONS } from './nowPlaying.js';
 import { formatQueue } from './queueView.js';
+import { QueueStateStore } from './queueState.js';
 import { saveTrack } from './save.js';
 import { VoiceSession } from './session.js';
 import { SourceOpener } from './source.js';
@@ -20,6 +23,8 @@ import { isInSessionChannel, voiceChannelOf } from './voice.js';
 /**
  * VC音楽再生の全体管理（セッションは1つだけ。設計書 5章）
  */
+
+const STATE_SAVE_DELAY_MS = 1_000;
 
 export class MusicManager {
   readonly config = getMusicConfig();
@@ -33,6 +38,9 @@ export class MusicManager {
   private creating: Promise<VoiceSession> | undefined;
   private heavy: Promise<unknown> = Promise.resolve();
   private cleanupTimer: NodeJS.Timeout | undefined;
+  private readonly stateStore = new QueueStateStore(this.config.cacheDir);
+  private stateTimer: NodeJS.Timeout | undefined;
+  private shuttingDown = false;
 
   constructor() {
     this.cache.setProtectedProvider(() => this.session?.protectedIds() ?? []);
@@ -50,6 +58,47 @@ export class MusicManager {
     await this.runCleanup('起動時');
     this.cleanupTimer = setInterval(() => void this.runCleanup('定期'), this.config.cleanupIntervalMs);
     this.cleanupTimer.unref();
+  }
+
+  // --- 再起動後の復元（設計書 8.8） --------------------------------------------
+
+  /** 続けて起きた変更をまとめて保存する */
+  private scheduleStateSave(): void {
+    if (this.stateTimer || this.shuttingDown || this.config.restoreMs === 0) return;
+    this.stateTimer = setTimeout(() => {
+      this.stateTimer = undefined;
+      void this.saveState();
+    }, STATE_SAVE_DELAY_MS);
+    this.stateTimer.unref();
+  }
+
+  private async saveState(): Promise<void> {
+    const state = this.getSession()?.toState();
+    try {
+      await (state ? this.stateStore.save(state) : this.stateStore.clear());
+    } catch (error) {
+      console.warn(chalk.yellow('⚠️ キューの保存に失敗:'), error);
+    }
+  }
+
+  /**
+   * 再起動の直前まで再生していて、VCに人が残っていれば続きから再生する
+   */
+  async restoreSession(client: Client): Promise<void> {
+    const state = await this.stateStore.take();
+    if (!state || Date.now() - state.savedAt > this.config.restoreMs) return;
+
+    const channel = client.guilds.cache.get(state.guildId)?.channels.cache.get(state.voiceChannelId);
+    if (!channel?.isVoiceBased() || !channel.joinable || countHumans(channel.members.values()) === 0) return;
+    const text = await client.channels.fetch(state.textChannelId).catch(() => null);
+    if (!text?.isSendable()) return;
+    // 起動の直後に /play されていれば、そちらを優先する
+    if (this.getSession() || this.creating) return;
+
+    const session = await this.getOrCreate(channel, text);
+    if (await session.restore(state)) {
+      console.log(chalk.gray(`🔄 再起動前のキューを復元: ${state.tracks.length}曲`));
+    }
   }
 
   private async runCleanup(label: string): Promise<void> {
@@ -105,7 +154,9 @@ export class MusicManager {
       runHeavy: (task) => this.runHeavy(task),
       onDestroyed: (destroyed) => {
         if (this.session === destroyed) this.session = undefined;
+        this.scheduleStateSave();
       },
+      onStateChanged: () => this.scheduleStateSave(),
     });
     this.creating = session.connect().then(() => {
       this.session = session;
@@ -185,7 +236,7 @@ export class MusicManager {
     const parsed = parseCustomId(interaction.customId);
     if (!parsed) return;
 
-    const deny = (content: string) => interaction.reply({ content, ephemeral: true });
+    const deny = (content: string) => interaction.reply({ content, flags: MessageFlags.Ephemeral });
     const session = this.getSession();
     if (!session || session.id !== parsed.sessionId) {
       await deny('❌ この操作は終了しました。');
@@ -213,7 +264,7 @@ export class MusicManager {
       case 'queue':
         await interaction.reply({
           content: formatQueue(session.queue),
-          ephemeral: true,
+          flags: MessageFlags.Ephemeral,
           allowedMentions: { parse: [] },
         });
         return;
@@ -244,9 +295,9 @@ export class MusicManager {
           await deny('❌ 再生中の曲がありません。');
           return;
         }
-        await interaction.deferReply({ ephemeral: true });
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         await this.runHeavy(() =>
-          saveTrack(track, interaction.user.id, (content) => interaction.editReply({ content }))
+          saveTrack(this.cache, track, interaction.user.id, (content) => interaction.editReply({ content }))
         );
         return;
       }
@@ -258,8 +309,14 @@ export class MusicManager {
    */
   async shutdown(): Promise<void> {
     clearInterval(this.cleanupTimer);
-    abortActiveDownloads();
     const session = this.getSession();
+    const unsaved = this.stateTimer !== undefined;
+    clearTimeout(this.stateTimer);
+    this.shuttingDown = true;
+    // 次の起動で続きから再生できるよう、止める前に保存する。
+    // 変化が無ければ触らない（起動の途中で止められたとき、復元前の内容を消さない）
+    if (this.config.restoreMs > 0 && (session || unsaved)) await this.saveState();
+    abortActiveDownloads();
     if (session) await session.destroy('Botを停止します', { silent: false }).catch(() => {});
   }
 }

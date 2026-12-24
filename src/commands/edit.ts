@@ -1,4 +1,4 @@
-import type { ChatInputCommandInteraction } from 'discord.js';
+import { MessageFlags, type ChatInputCommandInteraction } from 'discord.js';
 import { getMusicFileByIndex } from '../utils/fileManager.js';
 import { setMetadataAndOrganize } from '../utils/metadata.js';
 import { titleFromFilename } from '../utils/library.js';
@@ -52,7 +52,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
   if (!newTitle && !newArtist && !newAlbum) {
     await interaction.reply({
       content: '❌ 少なくとも1つのメタデータ（曲名、アーティスト、アルバム）を指定してください。',
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return;
   }

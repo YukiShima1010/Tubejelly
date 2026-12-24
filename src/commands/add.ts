@@ -1,4 +1,4 @@
-import type { ChatInputCommandInteraction } from 'discord.js';
+import { MessageFlags, type ChatInputCommandInteraction } from 'discord.js';
 import chalk from 'chalk';
 import {
   getVideoInfo,
@@ -60,7 +60,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
   const customAlbum = interaction.options.getString('album') || undefined;
   const normalizedUrl = normalizeYouTubeVideoUrl(url);
   if (!normalizedUrl) {
-    await interaction.reply({ content: '❌ 無効なYouTube動画URLです。', ephemeral: true });
+    await interaction.reply({ content: '❌ 無効なYouTube動画URLです。', flags: MessageFlags.Ephemeral });
     return;
   }
 

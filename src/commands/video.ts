@@ -1,4 +1,4 @@
-import type { ChatInputCommandInteraction } from 'discord.js';
+import { MessageFlags, type ChatInputCommandInteraction } from 'discord.js';
 import chalk from 'chalk';
 import { downloadAsVideo, getVideoInfo, normalizeYouTubeVideoUrl } from '../utils/download.js';
 import { DM_ONLY } from '../utils/commandScope.js';
@@ -26,7 +26,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
   const inputUrl = interaction.options.getString('url', true);
   const normalizedUrl = normalizeYouTubeVideoUrl(inputUrl);
   if (!normalizedUrl) {
-    await interaction.reply({ content: '❌ 無効なYouTube動画URLです。', ephemeral: true });
+    await interaction.reply({ content: '❌ 無効なYouTube動画URLです。', flags: MessageFlags.Ephemeral });
     return;
   }
 

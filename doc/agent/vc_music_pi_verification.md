@@ -1,6 +1,6 @@
 # VC音楽再生 実機（Raspberry Pi）確認手順
 
-対象ブランチ: `feat/vc-music-playback`（設計書: `vc_music_design.md`）。
+対象ブランチ: `main`（設計書: `vc_music_design.md`）。
 ローカル（Windows）では yt-dlp と実際のDiscord VCを試せていないため、Piで次を確認する。
 
 ## 1. デプロイ前の準備
@@ -17,7 +17,7 @@
    ```bash
    cd ~/Tubejelly              # 実際のパスに読み替え
    git fetch private
-   git checkout feat/vc-music-playback
+   git checkout main
    ```
 
    `main` に戻せる状態にしておく（戻し方は「6. ロールバック」）。
@@ -93,6 +93,13 @@ docker compose exec tubejelly yt-dlp --js-runtimes deno --no-playlist -f "bestau
 | 26 | 再生中にDMで `/list`（曲数の多いライブラリ）や `/artists list` | 音が途切れない。`/list page:2` で次の10曲が出る |
 | 27 | 未登録のアカウントでサーバーにYouTube・その他のURLを貼る | Botは反応しない |
 | 28 | `/add_list` で15分以上かかるプレイリスト | 最後まで各曲の進捗が出て、最後に集計が届く（途中から失敗にならない） |
+| 29 | 未キャッシュの動画URLを `/play`。更新前の版と、開始までの時間を比べる | 以前より早く始まる。ログに `trying with URL` の警告が続かない |
+| 30 | `/seek position:1:30`、続けて曲の長さを超える位置 | 1:30から再生され、表示位置も合う。長さを超える位置は断られる |
+| 31 | `/search query:曲名` を実行して選ぶ。別の人も選んでみる | 上位5件が出て、選んだ曲が追加される。検索した人以外は断られる |
+| 32 | `/autoplay enabled:True` にして、最後の曲を `/skip` | 少し待って関連する曲が始まる。Now Playing のリクエスト欄が「自動再生」になる |
+| 33 | 再生中に `docker compose restart tubejelly`（VCに残ったまま） | 起動後にVCへ戻り、続きの位置から再生する |
+| 34 | `/leave` の後に `docker compose restart tubejelly` | VCに戻らない |
+| 35 | キャッシュ済みの曲で 💾（または `/save`） | 数秒で保存される。Jellyfinで曲名・アーティスト・画像が表示される |
 
 ### キャッシュの清掃
 

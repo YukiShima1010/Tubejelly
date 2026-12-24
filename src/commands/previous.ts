@@ -1,4 +1,4 @@
-import type { ChatInputCommandInteraction } from 'discord.js';
+import { MessageFlags, type ChatInputCommandInteraction } from 'discord.js';
 import { requireSession } from '../music/guards.js';
 import { RESTART_THRESHOLD_SEC } from '../music/queue.js';
 import { GUILD_ONLY } from '../utils/commandScope.js';
@@ -16,7 +16,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
   const current = session.queue.current;
   const target = await session.previous();
   if (!target) {
-    await interaction.reply({ content: '❌ 戻れる曲がありません。', ephemeral: true });
+    await interaction.reply({ content: '❌ 戻れる曲がありません。', flags: MessageFlags.Ephemeral });
     return;
   }
   const verb = current && target.id === current.id ? '最初から再生します' : '前の曲へ戻ります';

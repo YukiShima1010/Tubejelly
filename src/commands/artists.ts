@@ -2,6 +2,7 @@ import {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
+  MessageFlags,
   type ButtonInteraction,
   type ChatInputCommandInteraction,
 } from 'discord.js';
@@ -113,13 +114,13 @@ async function handleList(interaction: ChatInputCommandInteraction, musicPath: s
 export async function handleAllArtistsButton(interaction: ButtonInteraction): Promise<void> {
   const ownerId = interaction.customId.slice(ALL_ARTISTS_PREFIX.length);
   if (ownerId !== interaction.user.id) {
-    await interaction.reply({ content: '❌ このボタンは実行できません。', ephemeral: true });
+    await interaction.reply({ content: '❌ このボタンは実行できません。', flags: MessageFlags.Ephemeral });
     return;
   }
 
   const musicPath = await getUserMusicPath(interaction.user.id);
   if (!musicPath) {
-    await interaction.reply({ content: '❌ 音楽保存先が未設定です。', ephemeral: true });
+    await interaction.reply({ content: '❌ 音楽保存先が未設定です。', flags: MessageFlags.Ephemeral });
     return;
   }
 

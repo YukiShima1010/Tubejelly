@@ -1,4 +1,4 @@
-import type { ChatInputCommandInteraction } from 'discord.js';
+import { MessageFlags, type ChatInputCommandInteraction } from 'discord.js';
 import { requireSession } from '../music/guards.js';
 import { GUILD_ONLY } from '../utils/commandScope.js';
 
@@ -23,7 +23,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
   const position = interaction.options.getInteger('position', true);
   const target = await session.engine.jump(position);
   if (!target) {
-    await interaction.reply({ content: '❌ その番号の曲はありません。', ephemeral: true });
+    await interaction.reply({ content: '❌ その番号の曲はありません。', flags: MessageFlags.Ephemeral });
     return;
   }
   await interaction.reply({

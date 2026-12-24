@@ -13,6 +13,8 @@ export interface MusicConfig {
   playlistMax: number;
   idleLeaveMs: number;
   emptyLeaveGraceMs: number;
+  /** 再起動後にキューを復元する期限。0なら復元しない */
+  restoreMs: number;
   debugStats: boolean;
 }
 
@@ -75,6 +77,7 @@ export function loadMusicConfig(
     playlistMax: readPositiveInt(env, 'VC_PLAYLIST_MAX', 100, warn),
     idleLeaveMs: readPositive(env, 'VC_IDLE_LEAVE_SECONDS', 300, warn) * 1000,
     emptyLeaveGraceMs: readNonNegative(env, 'VC_EMPTY_LEAVE_GRACE_SECONDS', 0, warn) * 1000,
+    restoreMs: readNonNegative(env, 'VC_RESTORE_MINUTES', 10, warn) * 60 * 1000,
     debugStats: env.VC_DEBUG_STATS?.trim().toLowerCase() === 'true',
   };
 }

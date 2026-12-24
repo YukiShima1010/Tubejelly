@@ -1,4 +1,4 @@
-import type { ChatInputCommandInteraction } from 'discord.js';
+import { MessageFlags, type ChatInputCommandInteraction } from 'discord.js';
 import { getUserMusicPath, getUserVideoPath } from './userConfig.js';
 
 /**
@@ -20,7 +20,7 @@ export async function requireLibraryPath(
   const userId = interaction.user.id;
   const path = kind === 'video' ? await getUserVideoPath(userId) : await getUserMusicPath(userId);
   if (!path) {
-    await interaction.reply({ content: DENIED[kind], ephemeral: true });
+    await interaction.reply({ content: DENIED[kind], flags: MessageFlags.Ephemeral });
   }
   return path;
 }

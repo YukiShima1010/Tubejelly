@@ -1,4 +1,4 @@
-import type { ChatInputCommandInteraction } from 'discord.js';
+import { MessageFlags, type ChatInputCommandInteraction } from 'discord.js';
 import { EVERYWHERE } from '../utils/commandScope.js';
 
 export const data = {
@@ -20,8 +20,11 @@ const GUILD_HELP = `
   • \`query\`: YouTubeのURL、プレイリストのURL、または曲名（必須）
   • \`shuffle\`: プレイリストをシャッフルして追加（省略可）
 \`/playnext\` - 再生中の曲の次に追加
+\`/search\` - 検索結果の上位5件から選んで再生
 \`/skip\` \`/previous\` - 次の曲・前の曲へ（\`/previous\` は再生から5秒以上なら曲の最初から）
 \`/pause\` \`/resume\` \`/stop\` \`/leave\` - 再生の操作
+\`/seek\` - 再生中の曲の指定位置へ（\`/seek position:1:30\`）
+\`/autoplay\` - キューの終了後に関連する曲を続ける
 \`/loop\` - ループ（なし／キュー全体／1曲）
 \`/shuffle\` - 未再生分をシャッフル
 \`/queue\` \`/nowplaying\` - キューと再生中の曲を表示（\`/queue page:2\` で続き）
@@ -99,9 +102,10 @@ export function buildHelpMessages(inGuild: boolean): string[] {
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
   const inGuild = interaction.inGuild();
   // サーバーではチャンネルを埋めないよう、本人にだけ表示する
+  const flags = inGuild ? MessageFlags.Ephemeral : undefined;
   const [first, ...rest] = buildHelpMessages(inGuild);
-  await interaction.reply({ content: first, ephemeral: inGuild });
+  await interaction.reply({ content: first, flags });
   for (const content of rest) {
-    await interaction.followUp({ content, ephemeral: inGuild });
+    await interaction.followUp({ content, flags });
   }
 }

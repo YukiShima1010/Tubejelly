@@ -24,6 +24,8 @@ export interface Track {
   thumbnail?: string;
   /** DiscordユーザーID */
   requestedBy: string;
+  /** 自動再生で追加した曲 */
+  auto?: boolean;
 }
 
 export interface AdvanceResult {

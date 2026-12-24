@@ -19,6 +19,7 @@ function fakeSource(): FakeSource {
   const source: FakeSource = {
     stream: new PassThrough(),
     fromCache: true,
+    startSec: 0,
     completion: Promise.resolve(),
     disposed: false,
     error: null,
@@ -39,6 +40,10 @@ interface Harness {
   queue: MusicQueue;
   opened: Array<{ id: string; forceWait: boolean }>;
   played: string[];
+  /** openSource に渡した開始位置 */
+  starts: number[];
+  /** 曲の開始として知らせた曲 */
+  announced: string[];
   skipped: Array<{ id: string; reason: string }>;
   ended: Array<{ halted: boolean; stopped: boolean }>;
   sources: Map<string, FakeSource[]>;
@@ -58,6 +63,8 @@ function createHarness(ids: string[] = [], options: { loop?: 'off' | 'queue' | '
   const h = {} as Harness;
   h.opened = [];
   h.played = [];
+  h.starts = [];
+  h.announced = [];
   h.skipped = [];
   h.ended = [];
   h.sources = new Map();
@@ -69,6 +76,7 @@ function createHarness(ids: string[] = [], options: { loop?: 'off' | 'queue' | '
   const hooks: EngineHooks = {
     async openSource(t, opts) {
       h.opened.push({ id: t.id, forceWait: opts.forceWait });
+      h.starts.push(opts.startSec);
       const gate = pending.get(t.id);
       if (gate) await gate;
       if (h.failOpen.has(t.id)) throw new Error(`${t.id}を開けません`);
@@ -88,7 +96,9 @@ function createHarness(ids: string[] = [], options: { loop?: 'off' | 'queue' | '
       return true;
     },
     isPlayerIdle: () => !playing,
-    onTrackStarted() {},
+    onTrackStarted(t) {
+      h.announced.push(t.id);
+    },
     onSkipped(t, reason) {
       h.skipped.push({ id: t.id, reason });
     },
@@ -515,5 +525,73 @@ describe('PlaybackEngine 後始末', () => {
     await startFresh(h, ['a']);
     h.engine.dispose();
     assert.equal(h.sources.get('a')?.[0].disposed, true);
+  });
+});
+
+describe('PlaybackEngine 途中への移動・復元・追加', () => {
+  it('seek は同じ曲を指定位置から再生し直し、曲を進めず、開始も知らせない', async () => {
+    const h = createHarness();
+    await startFresh(h, ['a', 'b']);
+    assert.equal(await h.engine.seek(42), true);
+    await tick();
+    await tick();
+    assert.deepEqual(h.played, ['a', 'a']);
+    assert.deepEqual(h.starts, [0, 42]);
+    assert.deepEqual(h.announced, ['a']);
+    assert.equal(h.sources.get('a')?.[0].disposed, true);
+
+    await h.finishTrack();
+    assert.deepEqual(h.played, ['a', 'a', 'b']);
+    assert.deepEqual(h.starts, [0, 42, 0]);
+  });
+
+  it('seek の直後の skip は1曲だけ進む', async () => {
+    const h = createHarness();
+    await startFresh(h, ['a', 'b', 'c']);
+    await Promise.all([h.engine.seek(10), h.engine.skip()]);
+    await tick();
+    await tick();
+    assert.equal(h.queue.current?.id, 'b');
+    assert.equal(h.played.at(-1), 'b');
+    assert.equal(h.starts.at(-1), 0);
+  });
+
+  it('曲の読み込み中・停止中は seek できない', async () => {
+    const h = createHarness();
+    assert.equal(await h.engine.seek(1), false);
+    h.hold('a');
+    await startFresh(h, ['a']);
+    assert.equal(await h.engine.seek(1), false);
+  });
+
+  it('restore は指定した曲の途中から始め、次の曲は先頭から再生する', async () => {
+    const h = createHarness();
+    assert.equal(await h.engine.restore([track('a'), track('b'), track('c')], 1, 30), true);
+    await tick();
+    await tick();
+    assert.deepEqual(h.played, ['b']);
+    assert.deepEqual(h.announced, ['b']);
+    await h.finishTrack();
+    assert.deepEqual(h.played, ['b', 'c']);
+    assert.deepEqual(h.starts, [30, 0]);
+  });
+
+  it('restore はすでに曲があれば何もせず、位置が不正なら空に戻す', async () => {
+    const h = createHarness(['x']);
+    assert.equal(await h.engine.restore([track('a')], 0, 0), false);
+    assert.equal(h.queue.size, 1);
+    const empty = createHarness();
+    assert.equal(await empty.engine.restore([track('a')], 5, 0), false);
+    assert.equal(empty.queue.size, 0);
+  });
+
+  it('append は終了後なら追加した曲から再生を始める', async () => {
+    const h = createHarness();
+    await startFresh(h, ['a']);
+    await h.finishTrack();
+    assert.equal(await h.engine.append(track('b')), true);
+    await tick();
+    await tick();
+    assert.deepEqual(h.played, ['a', 'b']);
   });
 });

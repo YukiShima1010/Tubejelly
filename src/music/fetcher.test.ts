@@ -18,6 +18,9 @@ import {
   pickExtension,
   spawnFfmpeg,
   startDownload,
+  fetchRelated,
+  fetchSearchList,
+  toAudioTags,
   toCacheMeta,
   withNice,
   type ChildLike,
@@ -102,6 +105,36 @@ describe('純粋関数', () => {
       duration: 12,
       thumbnail: undefined,
       webpage_url: undefined,
+      tags: {
+        title: 'Unknown Title',
+        artist: 'ch',
+        album: undefined,
+        albumArtist: undefined,
+        genre: undefined,
+        date: undefined,
+      },
+    });
+  });
+
+  it('toAudioTags: YouTube Musicの曲情報を投稿者名より優先する', () => {
+    const tags = toAudioTags({
+      id: ID,
+      title: '曲 (Official Video)',
+      track: '曲',
+      artist: '',
+      artists: ['A', 'B'],
+      uploader: 'A - Topic',
+      album: 'アルバム',
+      categories: ['Music'],
+      upload_date: '20260102',
+    });
+    assert.deepEqual(tags, {
+      title: '曲',
+      artist: 'A, B',
+      album: 'アルバム',
+      albumArtist: undefined,
+      genre: 'Music',
+      date: '20260102',
     });
   });
 });
@@ -335,6 +368,17 @@ describe('メタ情報の取得', () => {
     await assert.rejects(fetchSearchInfo('nothing', spawn), /見つかりません/);
   });
 
+  it('fetchRelated・fetchSearchList: 動画以外を除き、件数を指定する', async () => {
+    const lines = [JSON.stringify({ id: ID }), JSON.stringify({ id: 'UCchannel' })];
+    const related = jsonSpawn(lines);
+    assert.deepEqual(await fetchRelated(ID, 25, related.spawn), [{ id: ID }]);
+    assert.equal(related.args().at(-1), `https://www.youtube.com/watch?v=${ID}&list=RD${ID}`);
+    await assert.rejects(fetchRelated('../evil', 25, related.spawn), /不正な動画ID/);
+    const search = jsonSpawn(lines);
+    assert.equal((await fetchSearchList('曲', 5, search.spawn)).length, 1);
+    assert.equal(search.args().at(-1), 'ytsearch5:曲');
+  });
+
   it('fetchPlaylistInfo: 削除済み・非公開・不正なIDを除く', async () => {
     const { spawn, args } = jsonSpawn([
       JSON.stringify({ id: 'aaaaaaaaaaa', title: 'ok' }),
@@ -396,6 +440,14 @@ describe('spawnFfmpeg（ffmpegとlibopusがある環境のみ）', { skip: !ffmp
     const output = await readAll(ffmpeg.stream);
     assert.equal(output.subarray(0, 4).toString(), 'OggS');
     assert.equal(ffmpeg.failure(), null);
+  });
+
+  it('開始位置を指定すると、その分だけ短くなる（ファイル・標準入力とも）', async () => {
+    const size = async (input: string | Readable, startSec: number) =>
+      (await readAll(spawnFfmpeg(input, startSec).stream)).length;
+    const full = await size(source, 0);
+    assert.ok((await size(source, 0.8)) < full * 0.5);
+    assert.ok((await size(Readable.from([await fs.readFile(source)]), 0.8)) < full * 0.5);
   });
 
   it('入力が壊れていれば失敗として記録される', async () => {

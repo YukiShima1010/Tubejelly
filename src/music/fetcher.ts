@@ -2,7 +2,7 @@ import { execa } from 'execa';
 import { promises as fs } from 'fs';
 import type { FileHandle } from 'fs/promises';
 import { Readable } from 'stream';
-import { AUDIO_EXTENSIONS, type AudioExtension, type CacheMetaInput } from './cache.js';
+import { AUDIO_EXTENSIONS, type AudioExtension, type AudioTags, type CacheMetaInput } from './cache.js';
 import { isValidVideoId } from './resolver.js';
 
 /**
@@ -23,6 +23,18 @@ export interface YtInfo {
   acodec?: string;
   ext?: string;
   protocol?: string;
+  track?: string;
+  artist?: string;
+  artists?: string[];
+  creator?: string;
+  creators?: string[];
+  album?: string;
+  album_artist?: string;
+  album_artists?: string[];
+  genre?: string;
+  genres?: string[];
+  categories?: string[];
+  upload_date?: string;
 }
 
 export const YOUTUBE_WATCH_URL = (videoId: string) => `https://www.youtube.com/watch?v=${videoId}`;
@@ -84,6 +96,28 @@ export function checkRejection(
   return null;
 }
 
+/** 先に見つかった値を使う。配列は「, 」でつなぐ */
+function firstTag(...values: Array<string | string[] | undefined>): string | undefined {
+  for (const value of values) {
+    const text = Array.isArray(value) ? value.join(', ') : value;
+    if (text) return text;
+  }
+  return undefined;
+}
+
+export function toAudioTags(info: YtInfo): AudioTags {
+  return {
+    title: firstTag(info.track, info.title) ?? 'Unknown Title',
+    artist:
+      firstTag(info.artist, info.artists, info.creator, info.creators, info.uploader, info.channel) ??
+      'Unknown Author',
+    album: firstTag(info.album),
+    albumArtist: firstTag(info.album_artist, info.album_artists),
+    genre: firstTag(info.genre, info.genres, info.categories),
+    date: firstTag(info.upload_date),
+  };
+}
+
 export function toCacheMeta(info: YtInfo): CacheMetaInput {
   return {
     title: info.title || 'Unknown Title',
@@ -91,6 +125,7 @@ export function toCacheMeta(info: YtInfo): CacheMetaInput {
     duration: Math.floor(info.duration || 0),
     thumbnail: info.thumbnail,
     webpage_url: info.webpage_url,
+    tags: toAudioTags(info),
   };
 }
 
@@ -287,17 +322,18 @@ export interface ChildLike {
   kill(): void;
 }
 
-export type SpawnFn = (file: string, args: string[]) => ChildLike;
+/** @param input 標準入力へ渡す文字列（省略時は標準入力を使わない） */
+export type SpawnFn = (file: string, args: string[], input?: string) => ChildLike;
 
 /**
  * 既定の起動（execa）。優先度を下げて起動する
  */
-export const spawnWithNice: SpawnFn = (file, args) => {
+export const spawnWithNice: SpawnFn = (file, args, input) => {
   const command = withNice(file, args);
   const child = execa(command.file, command.args, {
     buffer: false,
     reject: false,
-    stdin: 'ignore',
+    ...(input === undefined ? { stdin: 'ignore' as const } : { input }),
   });
   return {
     stdout: child.stdout as Readable,
@@ -331,17 +367,20 @@ export function abortActiveDownloads(): void {
 
 /**
  * yt-dlp を1回だけ起動し、メタ情報を受け取りながらダウンロードする（設計書 6.3）
+ * @param infoJson 追加時に取得済みのメタ情報。渡すと情報の取得を省く。
+ *   音声のURLが使えなくなっていれば、yt-dlpが webpage_url から取り直す
  */
 export function startDownload(
   videoId: string,
   dlPath: string,
-  spawn: SpawnFn = spawnWithNice
+  spawn: SpawnFn = spawnWithNice,
+  infoJson?: string
 ): DownloadHandle {
   if (!isValidVideoId(videoId)) {
     throw new Error(`不正な動画IDです: ${videoId}`);
   }
 
-  const child = spawn('yt-dlp', [
+  const args = [
     ...COMMON_ARGS,
     '--no-playlist',
     '--no-part',
@@ -354,8 +393,10 @@ export function startDownload(
     'bestaudio[acodec=opus]/bestaudio/best',
     '-o',
     dlPath,
-    YOUTUBE_WATCH_URL(videoId),
-  ]);
+    // 「-」は標準入力
+    ...(infoJson === undefined ? [YOUTUBE_WATCH_URL(videoId)] : ['--load-info-json', '-']),
+  ];
+  const child = spawn('yt-dlp', args, infoJson);
 
   let state: WriterStatus = { state: 'running' };
   let aborted = false;
@@ -470,11 +511,27 @@ export async function fetchVideoInfo(videoId: string, spawn?: SpawnFn): Promise<
   return info;
 }
 
+/** 検索語の上位（最大 count 件。チャンネルなど動画以外は除く） */
+export async function fetchSearchList(query: string, count: number, spawn?: SpawnFn): Promise<YtInfo[]> {
+  const entries = await runYtDlpJson(['--flat-playlist', '-j', `ytsearch${count}:${query}`], spawn);
+  return entries.filter((entry) => isValidVideoId(entry.id ?? ''));
+}
+
 /** 検索語の先頭1件 */
 export async function fetchSearchInfo(query: string, spawn?: SpawnFn): Promise<YtInfo> {
-  const [info] = await runYtDlpJson(['--flat-playlist', '-j', `ytsearch1:${query}`], spawn);
-  if (!info || !isValidVideoId(info.id ?? '')) throw new Error('検索結果が見つかりませんでした');
+  const [info] = await fetchSearchList(query, 1, spawn);
+  if (!info) throw new Error('検索結果が見つかりませんでした');
   return info;
+}
+
+/** 関連動画（YouTubeのミックスリスト）。先頭には元の動画自身が入る */
+export async function fetchRelated(videoId: string, max: number, spawn?: SpawnFn): Promise<YtInfo[]> {
+  if (!isValidVideoId(videoId)) {
+    throw new Error(`不正な動画IDです: ${videoId}`);
+  }
+  const url = `${YOUTUBE_WATCH_URL(videoId)}&list=RD${videoId}`;
+  const entries = await runYtDlpJson(['--flat-playlist', '--playlist-end', String(max), '-j', url], spawn);
+  return entries.filter((entry) => isValidVideoId(entry.id ?? ''));
 }
 
 /** プレイリストの一覧（削除済み・非公開の曲は除く） */
@@ -505,13 +562,15 @@ export interface FfmpegProcess {
 /**
  * 入力を Ogg/Opus に変換する（設計書 6.1）。Opusのエンコードはここ（子プロセス）で行う
  * @param input ファイルパス（完成済みの音声。シークできる）または Readable（追いかけ再生）
+ * @param startSec 再生を始める位置（秒）
  */
-export function spawnFfmpeg(input: string | Readable): FfmpegProcess {
+export function spawnFfmpeg(input: string | Readable, startSec = 0): FfmpegProcess {
   const fromPipe = typeof input !== 'string';
   const args = [
     '-hide_banner',
     '-loglevel',
     'error',
+    ...(startSec > 0 ? ['-ss', String(startSec)] : []),
     ...(fromPipe ? ['-i', 'pipe:0'] : ['-nostdin', '-i', input]),
     '-vn',
     '-c:a',
