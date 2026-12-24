@@ -1,4 +1,4 @@
-import type { ChatInputCommandInteraction } from 'discord.js';
+import { MessageFlags, type ChatInputCommandInteraction } from 'discord.js';
 import { requireSession } from '../music/guards.js';
 import { getMusicManager } from '../music/manager.js';
 import { saveTrack } from '../music/save.js';
@@ -17,11 +17,11 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
 
   const track = session.queue.current;
   if (!track || !session.engine.isActive) {
-    await interaction.reply({ content: '❌ 再生中の曲がありません。', ephemeral: true });
+    await interaction.reply({ content: '❌ 再生中の曲がありません。', flags: MessageFlags.Ephemeral });
     return;
   }
 
-  await interaction.deferReply({ ephemeral: true });
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   await getMusicManager().runHeavy(() =>
     saveTrack(track, interaction.user.id, (content) => interaction.editReply({ content }))
   );

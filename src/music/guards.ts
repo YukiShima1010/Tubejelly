@@ -1,4 +1,4 @@
-import type { ChatInputCommandInteraction } from 'discord.js';
+import { MessageFlags, type ChatInputCommandInteraction } from 'discord.js';
 import { isRegisteredUser } from '../utils/userConfig.js';
 import { getMusicManager } from './manager.js';
 import type { AddResult, VoiceSession } from './session.js';
@@ -9,7 +9,7 @@ import { isInSessionChannel, voiceChannelOf } from './voice.js';
  */
 
 const deny = (interaction: ChatInputCommandInteraction, content: string) =>
-  interaction.reply({ content: `❌ ${content}`, ephemeral: true });
+  interaction.reply({ content: `❌ ${content}`, flags: MessageFlags.Ephemeral });
 
 /**
  * 登録ユーザーかつサーバー内での実行かを確認する。満たさなければ返信して false

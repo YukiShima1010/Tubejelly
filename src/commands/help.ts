@@ -1,4 +1,4 @@
-import type { ChatInputCommandInteraction } from 'discord.js';
+import { MessageFlags, type ChatInputCommandInteraction } from 'discord.js';
 import { EVERYWHERE } from '../utils/commandScope.js';
 
 export const data = {
@@ -99,9 +99,10 @@ export function buildHelpMessages(inGuild: boolean): string[] {
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
   const inGuild = interaction.inGuild();
   // サーバーではチャンネルを埋めないよう、本人にだけ表示する
+  const flags = inGuild ? MessageFlags.Ephemeral : undefined;
   const [first, ...rest] = buildHelpMessages(inGuild);
-  await interaction.reply({ content: first, ephemeral: inGuild });
+  await interaction.reply({ content: first, flags });
   for (const content of rest) {
-    await interaction.followUp({ content, ephemeral: inGuild });
+    await interaction.followUp({ content, flags });
   }
 }

@@ -1,4 +1,4 @@
-import type { ChatInputCommandInteraction } from 'discord.js';
+import { MessageFlags, type ChatInputCommandInteraction } from 'discord.js';
 import { requireSession } from '../music/guards.js';
 import { GUILD_ONLY } from '../utils/commandScope.js';
 
@@ -12,7 +12,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
   const session = await requireSession(interaction);
   if (!session) return;
   if (!session.resume()) {
-    await interaction.reply({ content: '❌ 一時停止中ではありません。', ephemeral: true });
+    await interaction.reply({ content: '❌ 一時停止中ではありません。', flags: MessageFlags.Ephemeral });
     return;
   }
   await interaction.reply('▶ 再生を再開しました。');

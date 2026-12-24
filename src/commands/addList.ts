@@ -1,4 +1,4 @@
-import type { ChatInputCommandInteraction } from 'discord.js';
+import { MessageFlags, type ChatInputCommandInteraction } from 'discord.js';
 import chalk from 'chalk';
 import {
   getPlaylistInfo,
@@ -62,7 +62,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
   const maxVideos = interaction.options.getInteger('max') || undefined;
   const normalizedUrl = normalizeYouTubePlaylistUrl(url);
   if (!normalizedUrl) {
-    await interaction.reply({ content: '❌ 無効なYouTubeプレイリストURLです。', ephemeral: true });
+    await interaction.reply({ content: '❌ 無効なYouTubeプレイリストURLです。', flags: MessageFlags.Ephemeral });
     return;
   }
 

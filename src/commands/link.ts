@@ -1,4 +1,4 @@
-import type { ChatInputCommandInteraction } from 'discord.js';
+import { MessageFlags, type ChatInputCommandInteraction } from 'discord.js';
 import { getExtensionService } from '../extension/instance.js';
 import { DM_ONLY } from '../utils/commandScope.js';
 
@@ -21,12 +21,12 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
   if (!service) {
     await interaction.reply({
       content: '❌ Chrome拡張機能の連携は無効になっています。管理者に連絡してください。',
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return;
   }
 
   const code = interaction.options.getString('code', true);
   const reply = await service.approvePairingCode(code, interaction.user.id, 'discord');
-  await interaction.reply({ content: reply, ephemeral: true });
+  await interaction.reply({ content: reply, flags: MessageFlags.Ephemeral });
 }

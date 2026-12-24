@@ -1,3 +1,4 @@
+import { MessageFlags } from 'discord.js';
 import type {
   ButtonInteraction,
   SendableChannels,
@@ -185,7 +186,7 @@ export class MusicManager {
     const parsed = parseCustomId(interaction.customId);
     if (!parsed) return;
 
-    const deny = (content: string) => interaction.reply({ content, ephemeral: true });
+    const deny = (content: string) => interaction.reply({ content, flags: MessageFlags.Ephemeral });
     const session = this.getSession();
     if (!session || session.id !== parsed.sessionId) {
       await deny('❌ この操作は終了しました。');
@@ -213,7 +214,7 @@ export class MusicManager {
       case 'queue':
         await interaction.reply({
           content: formatQueue(session.queue),
-          ephemeral: true,
+          flags: MessageFlags.Ephemeral,
           allowedMentions: { parse: [] },
         });
         return;
@@ -244,7 +245,7 @@ export class MusicManager {
           await deny('❌ 再生中の曲がありません。');
           return;
         }
-        await interaction.deferReply({ ephemeral: true });
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         await this.runHeavy(() =>
           saveTrack(track, interaction.user.id, (content) => interaction.editReply({ content }))
         );
