@@ -37,7 +37,7 @@ TubeJellyは、YouTube上に投稿されている音楽及びMusicVideoをDiscor
 - 複数ユーザーに対応（ユーザーごとに保存先と利用権限を分離）
 - DiscordとLINEの両方を同時に利用可能
 - Chrome拡張機能から、開いているYouTube動画をボタン1つで保存（Discord/LINEでコードを送るだけで連携）
-- DiscordのボイスチャンネルでYouTube / YouTube Musicの曲・プレイリスト・検索語を再生（キュー・ループ・シャッフル、ボタン操作）
+- DiscordのボイスチャンネルでYouTube / YouTube Musicの曲・プレイリスト・検索語を再生（キュー・ループ・シャッフル・シーク・自動再生、ボタン操作）
 - Docker Composeでの運用が可能
 
 ---

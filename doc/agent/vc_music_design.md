@@ -12,6 +12,7 @@
 | 2026-12-22 | 初版（壁打ちの結果） |
 | 2026-12-22 | 設計レビュー（[vc_music_review_result.md](vc_music_review_result.md)）の指摘 R1〜R3・M1〜M8・L1〜L13 を反映 |
 | 2026-12-23 | 全体セルフレビューを反映。`/previous` と ⏮・📜 ボタンを追加（S-05 / D-07 / D-08）、コマンドの表示先を contexts で分離（S-03）。 |
+| 2026-12-24 | `/seek`・`/search`・`/autoplay`・再起動後の復元（8.8）・`/save` のキャッシュ流用（9.1）と、追加時の動画情報の使い回し（6.3）を追加 |
 
 ---
 
@@ -51,12 +52,10 @@ DiscordのボイスチャンネルでYouTubeの音楽を再生する。
 - Raspberry Pi 5 (8GB) 上のDocker（上限2CPU / 2GB）で他サービス（Jellyfinなど）と同居できる
 - コメント・ログ・ユーザー向けメッセージは日本語
 
-### 2.3 スコープ外（v1）
+### 2.3 スコープ外
 
 - Spotify（URL・プレイリスト）
-- シーク（`/seek`）、検索結果からの選択（`/search`）
 - 複数VC・複数サーバーの同時再生
-- キューの永続化（再起動で消える）
 - ラウドネス正規化
 - Bot側での音量変更（`/volume`）。各ユーザーがDiscordのユーザー別音量で調整する
 - Opusのパススルー（「6.10」。実測後に検討）
@@ -211,6 +210,11 @@ nice -n 10 yt-dlp --js-runtimes deno --no-playlist --no-part
 
 - `-j --no-simulate` で、メタ情報のJSONをstdoutへ出力させつつダウンロードも行う。起動を1回にして、yt-dlpとDenoのJSチャレンジの時間を1回分にする
 - 要検証（「14.3」）: JSONの出力がダウンロード開始より前に来ること。来ない場合は、キュー追加時に取得したinfoを `--load-info-json` で再利用する方式に切り替える（取得したURLには数時間の有効期限があるので、古ければ再取得する）
+- **情報の使い回し**（`infoStore.ts`）: `/play` に動画URLを渡したときは、追加時に取得した情報をメモリに持ち、最初のダウンロードで `--load-info-json -`（標準入力）として渡す。URLからの情報取得とJSチャレンジが1回で済む
+  - 保持は2時間・20件まで。音声のURLの期限が切れるなどして失敗したら、yt-dlpが `webpage_url` から取り直す
+  - 署名付きのURLを含むため、ファイルには書かない。標準入力はロケールの文字コードで読まれるので、ASCIIだけのJSONにする
+  - 検索・プレイリストの一覧にはフォーマットの情報が無いので対象外（もともと取得は1回）
+- 追加時にキャッシュ済みなら、曲名などは `<videoId>.json` から読み、yt-dlpを起動しない
 - メタ情報の取得では、既存の `getVideoInfo`（`--js-runtimes deno` が付いていない）は流用しない。フォーマット一覧が欠けることがあるため
 
 ### 6.4 フォーマットと再生方式の決定
@@ -306,6 +310,19 @@ webm/opusのパケットを再エンコードせずに送るパススルーは�
 - `AudioPlayer` は1パケットを20msとして20ms間隔で送る。YouTubeのopusのフレーム長が20msでないと、再生速度が狂う
 - 6.1の経路なら、ffmpegの引数を `-c:a copy -f ogg` に変えるだけで試せる。実測（4.3）の後、`acodec=opus` の場合に限って検討する
 
+### 6.11 途中からの再生（`/seek`・復元）
+
+- 完成したファイルに対して、ffmpegの入力の前に `-ss <秒>` を付けて開き直す。ダウンロード中の曲は、復元なら完了を待ち、`/seek` なら断る
+- 曲は進めない。再生中のプレイヤーを止めて（そのIdleは無視する）、同じ曲を読み込み直す。Now Playing は新しく送らず、編集だけする
+- 表示位置は「開始位置＋再生した時間」
+
+### 6.12 自動再生（`/autoplay`）
+
+- 既定はオフ。セッションごとの設定で、退出すると戻る
+- キューの最後まで再生したら（停止・連続失敗を除く）、最後の曲のミックスリスト（`list=RD<videoId>`）の先頭25件から、キューに残っている曲（再生済みを含む）と再生できない動画を除いた最初の1曲を追加する
+- 取得中に退出・停止・曲の追加・オフへの変更があれば追加しない
+- 終わる前には追加しない。後から `/play` した曲より先に、自動の曲が再生されるのを避けるため。代わりに、曲の間に取得の待ち時間がある
+
 ## 7. キャッシュ仕様
 
 ### 7.1 配置
@@ -392,6 +409,7 @@ interface Track {
   duration: number;      // 秒。不明な場合は0（再生時に取得）
   thumbnail?: string;
   requestedBy: string;   // DiscordユーザーID
+  auto?: boolean;        // 自動再生で追加した曲
 }
 
 interface QueueState {
@@ -404,7 +422,7 @@ interface QueueState {
 type AdvanceReason = 'finished' | 'skipped' | 'failed' | 'removed' | 'jumped' | 'stopped';
 ```
 
-- キューはメモリのみ。再起動・退出で消える
+- 退出で消える。再起動の場合だけ復元する（8.8）
 - 最大長は `VC_QUEUE_MAX`（既定200）。超える分は追加せず通知する
 - `status: 'resolving'` の枠は、カーソルが到達しても再生を待つ（確定するか外れるまで）
 
@@ -484,6 +502,14 @@ type AdvanceReason = 'finished' | 'skipped' | 'failed' | 'removed' | 'jumped' | 
 - 偏りのないFisher-Yates（`for (i = n - 1; i > start; i--) { j = start + floor(random() * (i - start + 1)); swap }`）
 - 個人用途のため、`Math.random` で十分（暗号論的な乱数は不要）
 
+### 8.8 再起動後の復元（`queueState.ts`）
+
+- 保存先は `<VC_CACHE_DIR>/queue-state.json`。`.tmp` に書いてから名前を変える。掃除（7.6）は動画IDの付いたファイルだけが対象なので、消されない
+- 内容: サーバー・VC・テキストチャンネルのID、確定済みの曲、再生中の位置（秒）、ループ・自動再生・一時停止
+- 保存の時期: キューや再生状態が変わって1秒後、再生中は30秒ごと、停止シグナルを受けたとき。再生していない状態になったら（終了・`/stop`・`/leave`・自動退出）削除する
+- 復元の条件: 起動時に、保存から `VC_RESTORE_MINUTES`（既定10分）以内で、VCに人間が残っていて、Botが入れること。起動直後に `/play` されていれば、そちらを優先する
+- 読み取ったら、復元できたかどうかにかかわらずファイルを消す（失敗を繰り返さない）。内容は検証し、1曲でも不正なら全体を使わない
+
 ## 9. コマンド仕様
 
 - すべて**サーバー内のみ**。`contexts: [InteractionContextType.Guild]` を指定し、実行時にも `interaction.inGuild()` を確認する（`dm_permission` はDiscord APIで非推奨のため使わない。既存コマンドは変更しない）
@@ -495,6 +521,9 @@ type AdvanceReason = 'finished' | 'skipped' | 'failed' | 'removed' | 'jumped' | 
 | --- | --- | --- | --- |
 | `/play` | `query`（必須: URL or 検索語）、`shuffle`（任意: bool） | キューへ追加、必要なら再生開始・VC参加 | 実行者がVCにいること（下記） |
 | `/playnext` | `query`（必須） | 次に再生する位置へ追加 | 〇 |
+| `/search` | `query`（必須） | 上位5件の選択メニューを出し、選んだ曲を末尾に追加する。選べるのは検索した人だけ（`customId` にユーザーIDを入れ、Bot側に状態を持たない） | `/play` と同じ |
+| `/seek` | `position`（必須: `90`・`1:30`・`1:02:03`） | 再生中の曲の指定位置へ（6.11） | 〇 |
+| `/autoplay` | `enabled`（必須: bool） | 自動再生の切り替え（6.12） | 〇 |
 | `/skip` | — | 次の曲へ | 〇 |
 | `/previous` | — | 前の曲へ。再生から5秒以上なら今の曲を最初から、キュー終了後なら最後の曲（D-08） | 〇 |
 | `/pause` | — | 一時停止 | 〇 |
@@ -524,11 +553,12 @@ type AdvanceReason = 'finished' | 'skipped' | 'failed' | 'removed' | 'jumped' | 
 
 ### 9.1 `/save`
 
-- 再生中の曲を、既存の `downloadAsMP3` でユーザーの `MUSIC_DL_DIR` へ保存する
+- 再生中の曲を、ユーザーの `MUSIC_DL_DIR` へMP3で保存する
+- キャッシュがあれば（ダウンロード中なら完了を待って）、ffmpegでMP3に変換する（`convert.ts`）。名前の決め方・音質（`-q:a 0`）・タグ・画像・動画URLの埋め込みは、yt-dlpでの保存にそろえる（説明文だけは埋め込まない）
+- 変換に失敗した場合と、タグの情報を持たない古いキャッシュの場合は、既存の `downloadAsMP3` でダウンロードする
 - 進捗メッセージ用に、`add.ts` と同じ `Message` 互換アダプターを使う。ボタン（`vc:save`）から実行した場合は `deferReply({ ephemeral: true })` した応答を進捗の送信先にする
 - 同時に1件のみ処理する（待ち行列）。先読みとも同時に動かさない（6.6）
 - 保存先が未設定のユーザーは拒否
-- 将来の最適化: キャッシュ済みの音声からffmpegでMP3へ変換し、再ダウンロードを省く（v1では既存処理を再利用して実装を簡単にする）
 
 ## 10. Now Playing（Embed）
 
@@ -599,10 +629,11 @@ type AdvanceReason = 'finished' | 'skipped' | 'failed' | 'removed' | 'jumped' | 
 | `VC_PLAYLIST_MAX` | `100` | プレイリスト追加時の最大曲数 |
 | `VC_IDLE_LEAVE_SECONDS` | `300` | 再生していないまま経過したら退出するまでの秒数（人間が全員退出した場合は待たずに退出する） |
 | `VC_EMPTY_LEAVE_GRACE_SECONDS` | `0` | 人間が全員退出してから退出するまでの猶予秒数。既定の0はすぐ退出。回線の瞬断でキューが消えるのを避けたい場合に増やす |
+| `VC_RESTORE_MINUTES` | `10` | 再起動後にキューを復元する期限（分）。0で無効 |
 | `VC_DEBUG_STATS` | `false` | `true` でイベントループ遅延の警告ログを出す |
 
 - 機能の無効化スイッチは設けない（コマンドを使わなければ負荷は発生しない）
-- 値が不正（数値でない・0以下。`VC_EMPTY_LEAVE_GRACE_SECONDS` は負の値）の場合は既定値に戻して警告ログを出す
+- 値が不正（数値でない・0以下。`VC_EMPTY_LEAVE_GRACE_SECONDS` と `VC_RESTORE_MINUTES` は負の値）の場合は既定値に戻して警告ログを出す
 - `.env.example` と `doc/setup/GETTING_STARTED.md` に追記する（上記のうち設定頻度の高いものを中心に）
 
 ## 12. Docker・依存関係の変更
@@ -723,12 +754,8 @@ type AdvanceReason = 'finished' | 'skipped' | 'failed' | 'removed' | 'jumped' | 
 | Spotify | 音源は取得できない（DRM）。曲名とアーティスト名を取得し、YouTube検索（`ytsearch1:`）で再生する方式になる。ライブ版・カバーなどの誤マッチはあり得る |
 | Spotify APIの条件（2026年12月時点の調査） | 開発者モードのアプリはPremiumの所有者が必要（2026-02から段階適用）。許可ユーザーは5人まで。メタデータ系でClient Credentialsから離れる方針があり、プレイリストの曲一覧が使えるかは未確認。着手時に公式の「February 2026 Web API Dev Mode Changes - Migration Guide」で確認する |
 | Opusのパススルー | 6.10。実測後、`acodec=opus` の場合に限って検討 |
-| `/seek` | キャッシュ済みの曲のみ対応（ffmpegの `-ss`） |
-| `/search` | 検索結果の上位5件からボタンで選ぶ |
-| `/save` の最適化 | キャッシュ済み音声からMP3を作り、再ダウンロードを省く |
 | 既存DLへの `nice` | 4.3のシナリオEで音切れが出た場合 |
 | 先読み数の増加 | 負荷の実測結果次第 |
-| キューの永続化 | 再起動後の復元 |
 
 ## 16. 未確定事項・仮置き
 
