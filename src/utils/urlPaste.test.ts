@@ -26,6 +26,32 @@ describe('findPastedYouTube', () => {
     assert.equal(found?.playlistUrl, 'https://www.youtube.com/playlist?list=PL1234567890');
     assert.equal(found?.isVideo, true);
   });
+
+  it('list= が付いた動画のURLは、その1曲だけを保存する（I-20）', () => {
+    for (const url of [
+      'https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=RDAMVMdQw4w9WgXcQ',
+      'https://www.youtube.com/watch?list=PL1234567890&v=dQw4w9WgXcQ&index=3',
+      'https://youtu.be/dQw4w9WgXcQ?list=PL1234567890',
+    ]) {
+      assert.deepEqual(
+        findPastedYouTube(url),
+        { playlistUrl: null, videoUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', isVideo: false },
+        url
+      );
+    }
+  });
+
+  it('動画IDの無いURLとプレイリストのページは、プレイリストとして扱う', () => {
+    for (const url of [
+      'https://www.youtube.com/watch?list=PL1234567890',
+      'https://www.youtube.com/playlist?v=dQw4w9WgXcQ&list=PL1234567890',
+      'https://www.youtube.com/embed/videoseries?list=PL1234567890',
+    ]) {
+      const found = findPastedYouTube(url);
+      assert.equal(found?.playlistUrl, 'https://www.youtube.com/playlist?list=PL1234567890', url);
+      assert.equal(found?.videoUrl, null, url);
+    }
+  });
 });
 
 describe('parseBooleanEnv', () => {

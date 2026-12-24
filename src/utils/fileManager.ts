@@ -4,13 +4,17 @@ import { parseFile } from 'music-metadata';
 import type { MusicFileInfo, MusicMetadata, VideoFileInfo } from '../types.js';
 
 /**
- * ファイル名のサニタイズ
+ * ファイル名のサニタイズ。必ず1つのフォルダ名・ファイル名として使える名前を返す。
+ * 保存済みファイルとの重複判定がずれるため、通常の名前の結果は変えないこと
  */
 export function sanitizeFilename(filename: string): string {
-  return filename
+  const name = filename
     .replace(/[/\\?%*:|"<>]/g, '-')
     .replace(/\s+/g, ' ')
     .trim();
+  // 「.」「..」は今のフォルダ・親フォルダを指し、保存先の外へ書き込めてしまう
+  if (name === '.' || name === '..') return '-'.repeat(name.length);
+  return name || 'Unknown';
 }
 
 /**

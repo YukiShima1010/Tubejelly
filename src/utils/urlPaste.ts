@@ -1,11 +1,11 @@
-import { normalizeYouTubePlaylistUrl, normalizeYouTubeVideoUrl } from './download.js';
+import { classifyYouTubeUrl } from './download.js';
 
 /**
  * Discordのメッセージに貼られたURLからのダウンロード（判定は純粋関数）
  */
 
 export interface PastedYouTube {
-  /** プレイリストのURL（ある場合はこちらを優先する） */
+  /** プレイリストのURL。videoUrl とはどちらか一方だけが入る（`watch?v=…&list=…` は動画） */
   playlistUrl: string | null;
   videoUrl: string | null;
   /** 本文に「動画」を含む場合はMusicVideoとして保存する */
@@ -20,10 +20,13 @@ const URL_REGEX = /https?:\/\/[^\s<>{}"']+/gi;
 export function findPastedYouTube(content: string): PastedYouTube | null {
   const isVideo = content.includes('動画');
   for (const url of content.match(URL_REGEX) ?? []) {
-    const playlistUrl = normalizeYouTubePlaylistUrl(url);
-    const videoUrl = normalizeYouTubeVideoUrl(url);
-    if (playlistUrl || videoUrl) {
-      return { playlistUrl, videoUrl, isVideo };
+    const target = classifyYouTubeUrl(url);
+    if (target) {
+      return {
+        playlistUrl: target.kind === 'playlist' ? target.url : null,
+        videoUrl: target.kind === 'video' ? target.url : null,
+        isVideo,
+      };
     }
   }
   return null;

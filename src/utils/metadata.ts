@@ -3,6 +3,7 @@ import path from 'path';
 import { promises as fs } from 'fs';
 import type { MusicMetadata } from '../types.js';
 import { ensureDirectory, sanitizeFilename } from './fileManager.js';
+import { resolveMovePath } from './savePath.js';
 
 /**
  * 書き込むタグ。指定された項目だけを入れる（未指定の項目で既存のタグを消さない）
@@ -43,7 +44,8 @@ export async function updateMetadata(filePath: string, metadata: MusicMetadata):
 }
 
 /**
- * ファイルを「アーティスト/アルバム/曲名.mp3」の構造へ移動する
+ * ファイルを「アーティスト/アルバム/曲名.mp3」の構造へ移動する。
+ * 同名の別の曲があれば上書きせず、「曲名 (2).mp3」のように番号を付ける
  */
 export async function organizeFile(
   currentPath: string,
@@ -55,7 +57,10 @@ export async function organizeFile(
   const albumDir = path.join(baseDir, sanitizeFilename(artist), sanitizeFilename(album));
   await ensureDirectory(albumDir);
 
-  const newPath = path.join(albumDir, `${sanitizeFilename(title)}.mp3`);
+  const newPath = await resolveMovePath(
+    currentPath,
+    path.join(albumDir, `${sanitizeFilename(title)}.mp3`)
+  );
   if (currentPath !== newPath) {
     await fs.rename(currentPath, newPath);
   }

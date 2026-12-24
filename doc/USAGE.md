@@ -47,6 +47,8 @@ BotとのDMは、Botと同じサーバーに参加していれば、Botのアイ
 
 Botの更新直後は、Discordアプリのコマンド一覧が古いまま残ることがあります。その場合はアプリを再起動してください（古い一覧から違う場所で実行すると、正しい場所が案内されます）。
 
+貼り付けたURLが `watch?v=…&list=…` の形（YouTube Musicの曲や、プレイリストの再生中にコピーしたURL）の場合は、その1曲だけを保存します。プレイリスト全体を保存するときは、`playlist?list=…` のURLを貼るか `/add_list` を使ってください。
+
 ### 音楽を1曲保存
 
 ```text
@@ -60,6 +62,10 @@ Botの更新直後は、Discordアプリのコマンド一覧が古いまま残�
 ```
 
 `url`は必須です。`title`、`artist`、`album`は省略できます。既に同じ音楽が保存済みの場合は重複保存されません。
+
+曲名が同じ別の動画（ライブ版やカバーなど）は、`曲名 [動画ID].mp3` として別に保存されます。`/edit` や `/artists` で変更した後の名前が別の曲と重なる場合は、`曲名 (2).mp3` のように番号が付きます。
+
+アーティスト名・アルバム名などが `.` や `..` だけの場合、フォルダ名・ファイル名では `-` や `--` に置き換えます（空白だけの場合は `Unknown`）。
 
 ### MusicVideoを保存
 
@@ -167,6 +173,8 @@ https://www.youtube.com/playlist?list=xxxxxxxxxxx
 ```text
 動画 https://www.youtube.com/watch?v=xxxxxxxxxxx
 ```
+
+`watch?v=…&list=…` の形のURLは、直接送信でも `add` でも、その1曲だけを保存します。プレイリスト全体を保存するときは、`playlist?list=…` のURLを送るか `add_list` を使ってください（`add_list` なら `watch?v=…&list=…` のURLでも全体を保存します）。
 
 ### LINEコマンド一覧
 
