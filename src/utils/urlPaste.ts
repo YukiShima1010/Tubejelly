@@ -33,9 +33,9 @@ export function findPastedYouTube(content: string): PastedYouTube | null {
 }
 
 /**
- * 真偽値の環境変数（"false" / "0" / "no" / "off" で無効。未設定なら既定値）
+ * 通常のメッセージ（URLの貼り付け・連携コード）を処理するか。
+ * サーバーでの会話を保存の指示とみなさないよう、BotとのDMだけを受け付ける（I-23）
  */
-export function parseBooleanEnv(value: string | undefined, defaultValue: boolean): boolean {
-  if (value === undefined || value.trim() === '') return defaultValue;
-  return !['false', '0', 'no', 'off'].includes(value.trim().toLowerCase());
+export function shouldHandleMessage(message: { isBot: boolean; inDM: boolean }): boolean {
+  return !message.isBot && message.inDM;
 }

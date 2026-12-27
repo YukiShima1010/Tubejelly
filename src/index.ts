@@ -31,7 +31,7 @@ import {
 } from './utils/download.js';
 import { getUserMusicPath, getUserVideoPath } from './utils/userConfig.js';
 import { checkCommandScope } from './utils/commandScope.js';
-import { findPastedYouTube, parseBooleanEnv } from './utils/urlPaste.js';
+import { findPastedYouTube, shouldHandleMessage } from './utils/urlPaste.js';
 import { ALL_ARTISTS_PREFIX, handleAllArtistsButton } from './commands/artists.js';
 import { getMusicManager } from './music/manager.js';
 import { SEARCH_PREFIX, handleSearchSelect } from './music/search.js';
@@ -46,8 +46,6 @@ const DISCORD_TOKEN = process.env.DISCORD_TOKEN;
 const LINE_CHANNEL_SECRET = process.env.LINE_CHANNEL_SECRET;
 const LINE_CHANNEL_ACCESS_TOKEN = process.env.LINE_CHANNEL_ACCESS_TOKEN;
 const LINE_WEBHOOK_PORT = Number(process.env.LINE_WEBHOOK_PORT ?? '3000');
-/** サーバーのチャンネルに貼られたYouTubeのURLをダウンロードする（DMでは常に有効） */
-const GUILD_URL_DOWNLOAD = parseBooleanEnv(process.env.DISCORD_GUILD_URL_DOWNLOAD, true);
 
 if (!DISCORD_TOKEN) {
   console.error(chalk.red('❌ DISCORD_TOKEN が設定されていません'));
@@ -308,12 +306,12 @@ client.on(Events.InteractionCreate, async (interaction) => {
 });
 
 client.on(Events.MessageCreate, async (message) => {
-  if (message.author.bot) return;
-  const inDM = message.channel.isDMBased();
+  // サーバーに貼られたURLには反応しない（I-23）。以降はBotとのDMだけを扱う
+  if (!shouldHandleMessage({ isBot: message.author.bot, inDM: message.channel.isDMBased() })) return;
 
-  // Chrome拡張機能の連携コード（コードが他人に見えないよう、DMのみ受け付ける）
+  // Chrome拡張機能の連携コード
   const extensionService = getExtensionService();
-  if (extensionService && inDM) {
+  if (extensionService) {
     try {
       const pairingReply = await extensionService.handlePairingMessage(
         message.content,
@@ -330,9 +328,6 @@ client.on(Events.MessageCreate, async (message) => {
     }
   }
 
-  // サーバーでの貼り付けは DISCORD_GUILD_URL_DOWNLOAD=false で無効にできる
-  if (!inDM && !GUILD_URL_DOWNLOAD) return;
-
   const pasted = findPastedYouTube(message.content);
   if (!pasted) return;
 
@@ -341,12 +336,9 @@ client.on(Events.MessageCreate, async (message) => {
     ? await getUserVideoPath(message.author.id)
     : await getUserMusicPath(message.author.id);
   if (!downloadPath) {
-    // サーバーでは未登録の人の貼り付けに反応しない（会話のURL共有を邪魔しない）
-    if (inDM) {
-      await message.channel.send(
-        isVideo ? '❌ MusicVideoの保存先が未設定です。' : '❌ 音楽の保存先が未設定です。'
-      );
-    }
+    await message.channel.send(
+      isVideo ? '❌ MusicVideoの保存先が未設定です。' : '❌ 音楽の保存先が未設定です。'
+    );
     return;
   }
 
